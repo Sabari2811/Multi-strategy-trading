@@ -106,3 +106,12 @@ This log records user requirements, explicit decisions, implementation milestone
 - VWAP's exact entry/filter role remains unspecified and must not be guessed. ATR multiplier, reset/repeated-cross semantics, contract selection, sizing and session controls remain open.
 - Shared market-data ingestion, normalized storage and reusable derived features are still engineering work; existing worker fan-out and SQLite audit tables do not constitute a complete common data engine.
 - PR #2 is currently open/draft and targets `main`; its description and older handoff text need to be reconciled with the latest two successful CE/PE LTP diagnostic runs.
+
+
+### 2026-12-02 — Shared market persistence foundation added (validation pending)
+- Extended SQLite with an idempotent normalized market-event table retaining provider/feed/instrument, event timestamp, nullable source timestamp, source timestamp semantics, local receive timestamp and payload.
+- Added idempotent candle persistence and chronological candle retrieval keyed by instrument/timeframe/timestamp.
+- Added a persist-before-publish provider wrapper. It stores each event once before exposing it to downstream consumers and suppresses duplicate event IDs.
+- The wrapper is not yet wired into the five-worker runtime. It does not build candles from LTP ticks; candle normalization/completion remains a separate task.
+- Added tests for idempotency, timestamp provenance, null source timestamps, candle ordering and provider persistence behavior.
+- Latest commit has no associated GitHub Actions workflow run. Local Ruff/pytest validation is pending; do not mark this milestone complete until user runs tests.
