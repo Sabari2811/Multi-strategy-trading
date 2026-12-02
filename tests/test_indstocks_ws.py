@@ -2,13 +2,13 @@ import json
 
 import pytest
 
-from nifty_engine.market_data import MarketDataProvider
 from nifty_engine.indstocks_ws import (
     IndstocksPriceWebSocket,
     IndstocksWebSocketError,
     decode_ltp_message,
     websocket_instrument_token,
 )
+from nifty_engine.market_data import MarketDataProvider
 
 
 def test_builds_websocket_tokens_from_instrument_master_segments():
