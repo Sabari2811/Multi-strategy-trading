@@ -39,8 +39,8 @@ This log records user requirements, explicit decisions, implementation milestone
 - Five strategy handoff documents and expanded master handoff were added to the active branch.
 
 ## Current engineering focus
-1. Verify official INDstocks WebSocket documentation and actual account support.
-2. Verify instrument master, NIFTY spot and option scrip codes, expiry, lot size and symbol mapping.
+1. Run `python main.py --check-stream` locally during market hours to verify WebSocket authentication and one live NIFTY index LTP tick.
+2. Verify live `source=fno` instrument master, NIFTY option scrip codes, expiry, strike, lot size and symbol mapping.
 3. Normalize option-chain, WebSocket quotes and historical candles.
 4. Add timestamp alignment, stale/out-of-order checks, heartbeat, reconnect/backoff and rate-limit protection.
 5. Persist raw snapshots and build complete position lifecycle/restart recovery.
