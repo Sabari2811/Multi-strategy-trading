@@ -67,6 +67,16 @@ def decode_ltp_message(
         message = json.loads(raw_message)
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise IndstocksWebSocketError("price feed sent invalid JSON") from exc
+    # INDstocks currently sends the documented LTP object as a JSON string
+    # containing JSON. Decode exactly one additional layer; do not recursively
+    # unwrap arbitrary nested payloads or accept non-object messages.
+    if isinstance(message, str):
+        try:
+            message = json.loads(message)
+        except json.JSONDecodeError as exc:
+            raise IndstocksWebSocketError(
+                "price feed JSON string does not contain a valid JSON object"
+            ) from exc
     if not isinstance(message, dict):
         raise IndstocksWebSocketError("price feed message must be a JSON object")
     if message.get("mode") != "ltp":
