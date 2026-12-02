@@ -102,20 +102,23 @@ def test_filters_and_validates_nifty_option_contract_master_rows():
 
     rows = [
         {
-            "EXCH": "NSE", "INSTRUMENT_NAME": "OPTIDX", "SYMBOL_NAME": "NIFTY",
-            "EXPIRY_DATE": "2026-12-08", "SECURITY_ID": "111",
+            "EXCH": "NSE", "SEGMENT": "D", "INSTRUMENT_NAME": "OPTIDX",
+            "SYMBOL_NAME": "", "UNDERLYING_SCRIP_NAME": "NIFTY",
+            "EXPIRY_DATE": "12/08/2026 14:00", "SECURITY_ID": "111",
             "TRADING_SYMBOL": "NIFTY08DEC26CE25000", "STRIKE_PRICE": "25000",
             "OPTION_TYPE": "CE", "LOT_UNITS": "65", "TICK_SIZE": "0.05",
         },
         {
-            "EXCH": "NSE", "INSTRUMENT_NAME": "OPTIDX", "SYMBOL_NAME": "NIFTY",
-            "EXPIRY_DATE": "2026-12-08", "SECURITY_ID": "112",
+            "EXCH": "NSE", "SEGMENT": "D", "INSTRUMENT_NAME": "OPTIDX",
+            "SYMBOL_NAME": "", "UNDERLYING_SCRIP_NAME": "NIFTY",
+            "EXPIRY_DATE": "12/08/2026 14:00", "SECURITY_ID": "112",
             "TRADING_SYMBOL": "NIFTY08DEC26PE25000", "STRIKE_PRICE": "25000",
             "OPTION_TYPE": "PE", "LOT_UNITS": "65", "TICK_SIZE": "0.05",
         },
         {
-            "EXCH": "NSE", "INSTRUMENT_NAME": "OPTIDX", "SYMBOL_NAME": "BANKNIFTY",
-            "EXPIRY_DATE": "2026-12-08", "SECURITY_ID": "113",
+            "EXCH": "NSE", "SEGMENT": "D", "INSTRUMENT_NAME": "OPTIDX",
+            "SYMBOL_NAME": "", "UNDERLYING_SCRIP_NAME": "BANKNIFTY",
+            "EXPIRY_DATE": "12/08/2026 14:00", "SECURITY_ID": "113",
             "TRADING_SYMBOL": "BANKNIFTY", "STRIKE_PRICE": "50000",
             "OPTION_TYPE": "CE", "LOT_UNITS": "30", "TICK_SIZE": "0.05",
         },
@@ -144,3 +147,42 @@ def test_rejects_empty_nifty_option_contract_selection():
     with pytest.raises(IndstocksError, match="no NSE NIFTY OPTIDX"):
         filter_nifty_option_contracts([], "2026-12-08")
 
+
+def test_filters_using_actual_indstocks_fno_master_schema():
+    from nifty_engine.indstocks import filter_nifty_option_contracts
+
+    rows = [
+        {
+            "EXCH": "NSE", "SEGMENT": "D", "INSTRUMENT_NAME": "OPTIDX",
+            "SYMBOL_NAME": "", "UNDERLYING_SCRIP_NAME": "NIFTY",
+            "EXPIRY_DATE": "12/08/2026 14:00", "SECURITY_ID": "42694",
+            "TRADING_SYMBOL": "NIFTY-Dec2026-24650-CE", "STRIKE_PRICE": "24650.00000",
+            "OPTION_TYPE": "CE", "LOT_UNITS": "65", "TICK_SIZE": "5",
+        },
+        {
+            "EXCH": "NSE", "SEGMENT": "D", "INSTRUMENT_NAME": "OPTIDX",
+            "SYMBOL_NAME": "", "UNDERLYING_SCRIP_NAME": "NIFTY",
+            "EXPIRY_DATE": "12/08/2026 14:00", "SECURITY_ID": "42639",
+            "TRADING_SYMBOL": "NIFTY-Dec2026-23650-PE", "STRIKE_PRICE": "23650.00000",
+            "OPTION_TYPE": "PE", "LOT_UNITS": "65", "TICK_SIZE": "5",
+        },
+        {
+            "EXCH": "NSE", "SEGMENT": "D", "INSTRUMENT_NAME": "OPTIDX",
+            "SYMBOL_NAME": "", "UNDERLYING_SCRIP_NAME": "BANKNIFTY",
+            "EXPIRY_DATE": "12/08/2026 14:00", "SECURITY_ID": "69160",
+            "TRADING_SYMBOL": "BANKNIFTY-Dec2026-67200-CE", "STRIKE_PRICE": "67200",
+            "OPTION_TYPE": "CE", "LOT_UNITS": "30", "TICK_SIZE": "5",
+        },
+        {
+            "EXCH": "NSE", "SEGMENT": "D", "INSTRUMENT_NAME": "FUTIDX",
+            "SYMBOL_NAME": "", "UNDERLYING_SCRIP_NAME": "NIFTY",
+            "EXPIRY_DATE": "12/08/2026 14:00", "SECURITY_ID": "999",
+            "TRADING_SYMBOL": "NIFTY-FUT", "STRIKE_PRICE": "0",
+            "OPTION_TYPE": "XX", "LOT_UNITS": "65", "TICK_SIZE": "5",
+        },
+    ]
+
+    contracts = filter_nifty_option_contracts(rows, "2026-12-08")
+    assert [row["SECURITY_ID"] for row in contracts] == ["42639", "42694"]
+    assert {row["OPTION_TYPE"] for row in contracts} == {"CE", "PE"}
+    assert all(row["SEGMENT"] == "D" for row in contracts)
