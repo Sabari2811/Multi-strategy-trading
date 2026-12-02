@@ -1,4 +1,4 @@
-"""Local SQLite audit store for signals, raw snapshots and simulated fills."""
+"""Local SQLite store for market data and paper-trading audit records."""
 
 import json
 import sqlite3
@@ -142,6 +142,8 @@ class SQLiteAuditStore:
         the byte-for-byte provider frame. Source and receive timestamps remain
         separate; missing source timestamps are stored as NULL.
         """
+        if event.timestamp.tzinfo is None or event.timestamp.utcoffset() is None:
+            raise ValueError("market event timestamp must be timezone-aware")
         payload = event.payload
         source_timestamp = payload.get("source_timestamp")
         source_semantics = payload.get("source_timestamp_semantics")
@@ -159,7 +161,7 @@ class SQLiteAuditStore:
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 event.event_id,
-                event.timestamp.isoformat(),
+                event.timestamp.astimezone(UTC).isoformat(),
                 str(source_timestamp) if source_timestamp is not None else None,
                 str(source_semantics) if source_semantics is not None else None,
                 str(received_at) if received_at is not None else None,
@@ -174,12 +176,14 @@ class SQLiteAuditStore:
 
     def record_candle(self, candle: Candle) -> bool:
         """Persist a completed candle idempotently; existing keys are never overwritten."""
+        if candle.timestamp.tzinfo is None or candle.timestamp.utcoffset() is None:
+            raise ValueError("candle timestamp must be timezone-aware")
         cursor = self._connection.execute(
             """INSERT OR IGNORE INTO candles
             (instrument, timeframe, timestamp, open, high, low, close, volume)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
             (
-                candle.instrument, candle.timeframe, candle.timestamp.isoformat(),
+                candle.instrument, candle.timeframe, candle.timestamp.astimezone(UTC).isoformat(),
                 candle.open, candle.high, candle.low, candle.close, candle.volume,
             ),
         )
