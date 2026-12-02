@@ -81,3 +81,9 @@ This log records user requirements, explicit decisions, implementation milestone
 - Root cause of the previous empty selection: filtering on blank SYMBOL_NAME and direct comparison of CSV expiry to ISO API expiry.
 - Parser correction and regression coverage added for the observed provider schema. Pull and run Ruff, pytest, and python main.py --check-fno locally before treating the fix as validated.
 - No F&O WebSocket test or strategy execution has occurred. Paper-only/read-only boundary remains unchanged.
+
+### 2026-12-02 — F&O LTP WebSocket diagnostic added
+- Official INDstocks WebSocket docs confirm the NFO token prefix, LTP subscription request, Authorization handshake and LTP message envelope. The implementation continues to avoid quote mode because its response schema is not specified in the reviewed docs.
+- Added nearest common-strike CE/PE selection from the validated next-expiry NIFTY master and a CLI diagnostic that requires one fresh tick for each selected option token.
+- Timeout and missing-token outcomes are explicit; no strategy worker or broker order is started. Mocked tests cover pair selection, missing pair and invalid spot.
+- Live option WebSocket behavior remains unverified until the local diagnostic is run during market hours.
