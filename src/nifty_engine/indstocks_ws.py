@@ -189,6 +189,7 @@ class IndstocksPriceWebSocket:
                             continue
                         if event is not None:
                             yield event
+                    raise ConnectionError("INDstocks WebSocket closed; reconnecting")
             except asyncio.CancelledError:
                 raise
             except InvalidStatus as exc:
