@@ -7,6 +7,7 @@ import asyncio
 import csv
 import io
 import logging
+import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Any
@@ -159,9 +160,16 @@ class IndstocksMarketDataProvider(MarketDataProvider):
         start_time_ms: int,
         end_time_ms: int,
     ) -> dict[str, Any]:
-        allowed = {"1minute", "5minute", "15minute", "60minute", "day"}
-        if interval not in allowed:
-            raise ValueError(f"interval must be one of {sorted(allowed)}")
+        max_ranges_ms = {
+            "1minute": 7, "2minute": 7, "3minute": 7, "4minute": 7,
+            "5minute": 7, "10minute": 7, "15minute": 7, "30minute": 7,
+            "60minute": 15, "120minute": 15, "180minute": 15, "240minute": 15,
+            "1day": 365, "1week": 365, "1month": 365,
+        }
+        if interval not in max_ranges_ms:
+            raise ValueError(f"unsupported historical interval: {interval}")
+        if end_time_ms - start_time_ms > max_ranges_ms[interval] * 86_400_000:
+            raise ValueError("historical time range exceeds the provider per-call limit")
         if not 1 <= len(scrip_codes) <= 5 or len(set(scrip_codes)) != len(scrip_codes):
             raise ValueError("provide 1 to 5 unique scrip codes per historical request")
         if start_time_ms < 0 or end_time_ms <= start_time_ms:
@@ -182,9 +190,13 @@ class IndstocksMarketDataProvider(MarketDataProvider):
     async def stream(self) -> AsyncIterator[MarketEvent]:
         """Poll the full NIFTY option chain; every worker receives the same snapshot."""
         delay = 1.0
+        expiry: str | None = None
+        refresh_expiry_at = 0.0
         while True:
             try:
-                expiry = await self.get_next_expiry()
+                if expiry is None or time.monotonic() >= refresh_expiry_at:
+                    expiry = await self.get_next_expiry()
+                    refresh_expiry_at = time.monotonic() + 300.0
                 chain = await self.get_option_chain(expiry)
                 received_at = datetime.now(IST)
                 yield MarketEvent(
@@ -206,5 +218,6 @@ class IndstocksMarketDataProvider(MarketDataProvider):
                 raise
             except (IndstocksError, KeyError, TypeError, ValueError):
                 LOGGER.exception("Market-data poll failed; no strategy event was published")
+                expiry = None
                 await asyncio.sleep(min(delay, 30.0))
                 delay = min(max(delay * 2, 2.0), 30.0)
