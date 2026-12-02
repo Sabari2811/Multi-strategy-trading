@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from nifty_engine.engine import ParallelStrategyEngine
 from nifty_engine.models import MarketEvent, SignalAction, StrategySignal
@@ -23,7 +23,7 @@ def test_each_strategy_has_independent_worker_and_receives_same_event():
     first = CountingStrategy("S1")
     second = CountingStrategy("S2")
     engine = ParallelStrategyEngine([StrategyWorker(first), StrategyWorker(second)])
-    event = MarketEvent("event-1", datetime.now(timezone.utc), "NIFTY", {})
+    event = MarketEvent("event-1", datetime.now(UTC), "NIFTY", {})
     result = __import__("asyncio").run(engine.process_once(event))
     assert set(result) == {"S1", "S2"}
     assert first.seen == ["event-1"]
