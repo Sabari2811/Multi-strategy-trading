@@ -110,6 +110,32 @@ def filter_nifty_option_contracts(
     )
 
 
+def select_nearest_nifty_option_pair(
+    contracts: list[dict[str, str]],
+    spot: float,
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Select the closest strike with both CE and PE contracts from the validated master."""
+    if not math.isfinite(spot) or spot <= 0:
+        raise ValueError("spot must be a positive finite number")
+
+    by_strike: dict[float, dict[str, dict[str, str]]] = {}
+    for row in contracts:
+        strike = float(row["STRIKE_PRICE"])
+        option_type = row["OPTION_TYPE"].strip().upper()
+        by_strike.setdefault(strike, {})[option_type] = row
+
+    paired = [
+        (strike, sides["CE"], sides["PE"])
+        for strike, sides in by_strike.items()
+        if "CE" in sides and "PE" in sides
+    ]
+    if not paired:
+        raise IndstocksError("no common NIFTY strike has both CE and PE contracts")
+
+    _, call, put = min(paired, key=lambda item: (abs(item[0] - spot), item[0]))
+    return call, put
+
+
 class IndstocksMarketDataProvider(MarketDataProvider):
     """Small read-only client for INDstocks REST market-data endpoints."""
 
