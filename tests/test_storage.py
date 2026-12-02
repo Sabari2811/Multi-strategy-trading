@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from nifty_engine.models import PaperFill, Side, SignalAction, StrategySignal
 from nifty_engine.storage import SQLiteAuditStore
@@ -6,7 +6,7 @@ from nifty_engine.storage import SQLiteAuditStore
 
 def test_audit_store_records_signal_and_simulated_fill(tmp_path):
     store = SQLiteAuditStore(tmp_path / "audit.sqlite3")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     signal = StrategySignal(
         strategy_id="S1", signal_id="sig-1", timestamp=now,
         action=SignalAction.ENTER, reason="test entry", instrument="NIFTY_TEST_CE",
@@ -30,7 +30,7 @@ def test_store_rejects_non_simulated_fill(tmp_path):
     store = SQLiteAuditStore(tmp_path / "audit.sqlite3")
     fill = PaperFill(
         fill_id="fill-1", strategy_id="S1", signal_id="sig-1",
-        timestamp=datetime.now(timezone.utc), instrument="NIFTY_TEST_CE",
+        timestamp=datetime.now(UTC), instrument="NIFTY_TEST_CE",
         side=Side.BUY, quantity=1, fill_price=101, simulated=False,
     )
     try:
