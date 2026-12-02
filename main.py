@@ -10,6 +10,7 @@ from nifty_engine.indstocks import (
     IndstocksError,
     IndstocksMarketDataProvider,
     filter_nifty_option_contracts,
+    select_nearest_nifty_option_pair,
 )
 from nifty_engine.indstocks_ws import (
     IndstocksPriceWebSocket,
@@ -90,6 +91,77 @@ async def check_fno_contracts() -> int:
         return 1
 
 
+async def check_fno_market_stream(timeout_seconds: float = 30.0) -> int:
+    """Require fresh read-only LTP ticks for a verified NIFTY CE/PE pair."""
+    stream = None
+    received = {}
+    token_to_contract = {}
+    try:
+        provider = make_provider()
+        async with provider:
+            expiry = await provider.get_next_expiry()
+            chain = await provider.get_option_chain(expiry)
+            spot = float(chain["underlying_ltp"])
+            rows = await provider.get_instruments("fno")
+            contracts = filter_nifty_option_contracts(rows, expiry)
+            call, put = select_nearest_nifty_option_pair(contracts, spot)
+            selected = (call, put)
+            tokens = [
+                websocket_instrument_token("fno", row["EXCH"], row["SECURITY_ID"])
+                for row in selected
+            ]
+            token_to_contract = {token: row for token, row in zip(tokens, selected, strict=True)}
+            stream_client = IndstocksPriceWebSocket(
+                os.getenv("INDSTOCKS_ACCESS_TOKEN", ""),
+                tokens,
+                url=os.getenv(
+                    "INDSTOCKS_WS_URL",
+                    "wss://ws-prices.indstocks.com/api/v1/ws/prices",
+                ),
+                max_age_seconds=float(os.getenv("INDSTOCKS_WS_MAX_AGE_SECONDS", "5")),
+            )
+            stream = stream_client.stream()
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + timeout_seconds
+            while len(received) < len(tokens):
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    raise TimeoutError
+                event = await asyncio.wait_for(anext(stream), timeout=remaining)
+                if event.instrument in token_to_contract:
+                    received[event.instrument] = event
+
+            print("INDSTOCKS NIFTY F&O WEBSOCKET CHECK | READ ONLY")
+            print(f"Expiry       : {expiry}")
+            print(f"Underlying   : {spot}")
+            print(f"Strike       : {call['STRIKE_PRICE']}")
+            for token in tokens:
+                event = received[token]
+                contract = token_to_contract[token]
+                print(
+                    f"{contract['OPTION_TYPE']} {contract['TRADING_SYMBOL']} | "
+                    f"{token} | LTP {event.payload['ltp']} | "
+                    f"timestamp {event.payload['provider_timestamp_ms']}"
+                )
+            print("Result       : fresh LTP received for both CE and PE contracts")
+            print("Execution    : no strategy or broker order was started")
+        return 0
+    except TimeoutError:
+        missing = [token for token in token_to_contract if token not in received]
+        print(f"F&O WEBSOCKET CHECK TIMED OUT after {timeout_seconds:.0f}s")
+        print(f"Ticks received: {len(received)}/{len(token_to_contract)}")
+        print(f"Missing tokens: {', '.join(missing) if missing else 'selection/connection not completed'}")
+        print("No strategy was started and no order was sent.")
+        return 1
+    except (IndstocksError, IndstocksWebSocketError, ValueError, KeyError, TypeError) as exc:
+        print(f"F&O WEBSOCKET CHECK FAILED: {exc}")
+        print("No strategy was started and no order was sent.")
+        return 1
+    finally:
+        if stream is not None:
+            await stream.aclose()
+
+
 async def check_market_stream(timeout_seconds: float = 20.0) -> int:
     """Verify one read-only NIFTY index LTP tick; run during market hours."""
     stream = None
@@ -161,6 +233,17 @@ def main() -> int:
         help="subscribe to the read-only NIFTY index LTP WebSocket and wait for one tick",
     )
     parser.add_argument(
+        "--check-fno-stream",
+        action="store_true",
+        help="require fresh read-only LTP ticks for a verified NIFTY CE/PE pair",
+    )
+    parser.add_argument(
+        "--fno-stream-timeout",
+        type=float,
+        default=30.0,
+        help="seconds to wait for both NIFTY option ticks (default: 30)",
+    )
+    parser.add_argument(
         "--stream-timeout",
         type=float,
         default=20.0,
@@ -173,13 +256,17 @@ def main() -> int:
     print("=" * 68)
     print("Execution : simulated only; broker order APIs are not implemented")
     print("Strategies: five isolated workers are planned; signal rules are still being built")
-    selected_checks = sum((args.check_data, args.check_fno, args.check_stream))
+    selected_checks = sum((args.check_data, args.check_fno, args.check_stream, args.check_fno_stream))
     if selected_checks > 1:
-        parser.error("choose only one of --check-data, --check-fno, or --check-stream")
+        parser.error("choose only one diagnostic check at a time")
     if args.check_data:
         return asyncio.run(check_market_data())
     if args.check_fno:
         return asyncio.run(check_fno_contracts())
+    if args.check_fno_stream:
+        if args.fno_stream_timeout <= 0:
+            parser.error("--fno-stream-timeout must be positive")
+        return asyncio.run(check_fno_market_stream(args.fno_stream_timeout))
     if args.check_stream:
         if args.stream_timeout <= 0:
             parser.error("--stream-timeout must be positive")
@@ -188,7 +275,7 @@ def main() -> int:
     token_present = bool(os.getenv("INDSTOCKS_ACCESS_TOKEN", "").strip())
     print(f"Market data: {'token configured' if token_present else 'not configured'}")
     print()
-    print("SAFE IDLE: use --check-data, --check-fno, or --check-stream for read-only diagnostics.")
+    print("SAFE IDLE: use --check-data, --check-fno, --check-stream, or --check-fno-stream for read-only diagnostics.")
     print("No strategies are running. No orders have been sent.")
     return 0
 
