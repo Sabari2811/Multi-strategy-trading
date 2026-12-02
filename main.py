@@ -8,8 +8,8 @@ from dotenv import load_dotenv
 
 from nifty_engine.indstocks import IndstocksError, IndstocksMarketDataProvider
 from nifty_engine.indstocks_ws import (
-    IndstocksWebSocketError,
     IndstocksPriceWebSocket,
+    IndstocksWebSocketError,
     websocket_instrument_token,
 )
 
