@@ -1,6 +1,7 @@
 """Concurrent strategy fan-out with isolated worker queues."""
 
 import asyncio
+from copy import deepcopy
 from collections.abc import Awaitable, Callable, Iterable
 
 from nifty_engine.models import MarketEvent, StrategySignal
@@ -28,8 +29,8 @@ class ParallelStrategyEngine:
         return tuple(self._queues)
 
     async def publish(self, event: MarketEvent) -> None:
-        """Fan the same immutable market event out to every independent queue."""
-        await asyncio.gather(*(queue.put(event) for queue in self._queues.values()))
+        """Give each worker a private copy of the shared market snapshot."""
+        await asyncio.gather(*(queue.put(deepcopy(event)) for queue in self._queues.values()))
 
     async def run(self, on_signal: SignalHandler | None = None) -> None:
         """Run all strategy consumers concurrently until cancelled or stopped."""
@@ -74,5 +75,5 @@ class ParallelStrategyEngine:
         """Deterministic replay/test helper; each strategy is evaluated independently."""
         results: dict[str, object] = {}
         for worker in self._workers:
-            results[worker.strategy.strategy_id] = worker.evaluate(event)
+            results[worker.strategy.strategy_id] = worker.evaluate(deepcopy(event))
         return results
