@@ -1,7 +1,11 @@
 import httpx
 import pytest
 
-from nifty_engine.indstocks import IndstocksError, IndstocksMarketDataProvider
+from nifty_engine.indstocks import (
+    IndstocksError,
+    IndstocksMarketDataProvider,
+    select_nearest_nifty_option_pair,
+)
 
 
 @pytest.mark.asyncio
@@ -186,3 +190,31 @@ def test_filters_using_actual_indstocks_fno_master_schema():
     assert [row["SECURITY_ID"] for row in contracts] == ["42639", "42694"]
     assert {row["OPTION_TYPE"] for row in contracts} == {"CE", "PE"}
     assert all(row["SEGMENT"] == "D" for row in contracts)
+
+def test_selects_nearest_strike_with_both_call_and_put_contracts():
+    contracts = [
+        {"STRIKE_PRICE": "25000", "OPTION_TYPE": "CE", "SECURITY_ID": "1"},
+        {"STRIKE_PRICE": "25000", "OPTION_TYPE": "PE", "SECURITY_ID": "2"},
+        {"STRIKE_PRICE": "25100", "OPTION_TYPE": "CE", "SECURITY_ID": "3"},
+        {"STRIKE_PRICE": "25100", "OPTION_TYPE": "PE", "SECURITY_ID": "4"},
+    ]
+
+    call, put = select_nearest_nifty_option_pair(contracts, 25080)
+
+    assert call["SECURITY_ID"] == "3"
+    assert put["SECURITY_ID"] == "4"
+
+
+def test_nearest_pair_rejects_missing_common_strike():
+    contracts = [
+        {"STRIKE_PRICE": "25000", "OPTION_TYPE": "CE", "SECURITY_ID": "1"},
+        {"STRIKE_PRICE": "25100", "OPTION_TYPE": "PE", "SECURITY_ID": "2"},
+    ]
+
+    with pytest.raises(IndstocksError, match="both CE and PE"):
+        select_nearest_nifty_option_pair(contracts, 25050)
+
+
+def test_nearest_pair_rejects_invalid_spot():
+    with pytest.raises(ValueError, match="positive finite"):
+        select_nearest_nifty_option_pair([], 0)
