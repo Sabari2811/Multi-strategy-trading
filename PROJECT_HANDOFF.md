@@ -92,7 +92,7 @@ Do not describe the current adapter as a fully validated real-time trading feed.
 
 ## 4. Current architecture and code map
 
-- `main.py`: safe startup and one-shot `--check-data`.
+- `main.py`: safe startup and one-shot `--check-data`, `--check-fno`, and `--check-stream` diagnostics.
 - `src/nifty_engine/config.py`: paper-only configuration.
 - `src/nifty_engine/models.py`: market events, signals, fills and candle models.
 - `src/nifty_engine/strategy.py`: strategy contract and worker.
@@ -150,9 +150,9 @@ The five strategy families and many high-level rules have been captured. Several
 
 ### Phase A — complete and validate market-data foundation (current work)
 1. Official INDstocks docs have confirmed the price WebSocket endpoint, Authorization header, LTP/quote subscription modes, SEGMENT:TOKEN format, and LTP envelope example. The implementation uses LTP mode only because the reviewed docs do not define the quote-mode response fields.
-2. Read-only LTP WebSocket client and a one-tick CLI check have been added. Next run `python main.py --check-stream` locally during NSE market hours; this must be validated with the user's own token.
+2. Read-only LTP WebSocket client and a one-tick CLI check have been added. User verified one fresh NIFTY LTP tick locally on 2026-12-02; this confirms one index LTP event only, not continuous feed reliability.
 3. Verify live NIFTY index token using `source=index`; official instrument master lists NIFTY 50 with security ID 40000001. The WebSocket form uses the NIDX prefix; do not assume example token NIDX:26000 is NIFTY.
-4. Retrieve `source=fno` and verify NIFTY option scrip codes, expiry, strike, CE/PE, lot size and trading symbol. Do not infer or hard-code contract IDs.
+4. Use `python main.py --check-fno` to retrieve `source=fno`, validate NIFTY OPTIDX contracts for the next expiry, and display nearest CE/PE contract metadata and derived NFO WebSocket tokens. User must run this locally; do not infer or hard-code contract IDs.
 5. Capture representative, sanitized option-chain, instrument-master, historical-candle and WebSocket messages. Never record access tokens or account secrets.
 6. Normalize quotes/chain/candles into explicit typed models with provider/source, instrument identity, provider timestamp (nullable), receive timestamp, expiry and sequence/event identity.
 7. Align option-chain Greeks/OI snapshots with WebSocket LTP and candles. Timestamp meaning is not assumed to be exchange trade time.
@@ -204,6 +204,16 @@ Paste this message in the new chat:
 > Continue the project in GitHub repo `Sabari2811/Multi-strategy-trading`. First read `PROJECT_HANDOFF.md`, then all five files under `docs/strategies/`. Do not copy code from any other repository. Preserve the paper-only safety boundary: no broker order APIs ever. The user's local Windows clone is `D:\Projects\Multi-strategy-trading`, using its local `.venv`. The INDstocks REST snapshot connection was tested successfully on 2026-12-02: Ruff passed, 20 tests passed, and `python main.py --check-data` returned NIFTY expiry 2026-12-08, spot 25568.75 and 41 strike rows. This proves one REST option-chain read only, not a production live feed. Inspect current GitHub branch/PR/CI state before editing. Update the handoff and decision log whenever progress or decisions change. Continue Phase A: verify official INDstocks WebSocket docs, verify instrument IDs and payload schemas, implement timestamp/freshness/reconnect protection, test, commit, and update handoff. Never ask for or expose the user's API token.
 
 ## 10. Change log
+
+### 2026-12-02 — Verified NIFTY index WebSocket tick and F&O diagnostic
+- User pulled through handoff commit cc67f80; editable install succeeded, Ruff passed and 31 tests passed in 0.87s.
+- User first ran the older local parser before pulling and reproduced the old double-encoded-frame timeout. After pulling the fix, python main.py --check-stream succeeded: one fresh NIFTY LTP 25574.45 for NIDX:40000001, provider timestamp 1796193819882 ms, local receive time 2026-12-02T06:43:39.904165+00:00 UTC. This is a single-tick validation, not continuous-feed certification.
+- GitHub Actions for handoff commit cc67f80 completed successfully. PR #2 is open as a draft and targets main.
+- Added strict NIFTY F&O contract-master filtering/validation and the read-only CLI diagnostic python main.py --check-fno. It checks the next expiry, filters NSE OPTIDX NIFTY rows, validates contract ID/symbol/strike/CE-PE/lot/tick fields and displays up to three nearest strikes with their derived NFO WebSocket tokens. No order or strategy code is involved.
+- Added three mocked tests for filtering, invalid metadata and empty selection.
+- Implementation commits: 9df5791 (contract validation), 4a6cca7 (CLI diagnostic), a71f8f6 (tests).
+- Next local validation: pull the branch, run Ruff and pytest, then python main.py --check-fno during market hours. Share the output, especially the lot size(s), expiry, sample CE/PE rows and NFO tokens. The output contains no API token; do not share your local .env file.
+- Do not merge PR #2 or start strategies until the actual F&O master output and option-contract WebSocket behavior have been checked.
 
 ### 2026-12-02 — WebSocket double-encoded frame diagnosis and parser fix
 - User pulled diagnostic commit `857dd2e`; local editable install succeeded.
