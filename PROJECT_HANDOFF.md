@@ -92,7 +92,7 @@ Do not describe the current adapter as a fully validated real-time trading feed.
 
 ## 4. Current architecture and code map
 
-- `main.py`: safe startup and one-shot `--check-data`, `--check-fno`, and `--check-stream` diagnostics.
+- `main.py`: safe startup and one-shot `--check-data`, `--check-fno`, `--check-stream`, and `--check-fno-stream` diagnostics.
 - `src/nifty_engine/config.py`: paper-only configuration.
 - `src/nifty_engine/models.py`: market events, signals, fills and candle models.
 - `src/nifty_engine/strategy.py`: strategy contract and worker.
@@ -157,7 +157,7 @@ The five strategy families and many high-level rules have been captured. Several
 6. Normalize quotes/chain/candles into explicit typed models with provider/source, instrument identity, provider timestamp (nullable), receive timestamp, expiry and sequence/event identity.
 7. Align option-chain Greeks/OI snapshots with WebSocket LTP and candles. Timestamp meaning is not assumed to be exchange trade time.
 8. Add mocked tests for message parsing, missing fields, duplicate/out-of-order events, disconnect/reconnect, stale data, malformed messages and timestamp misalignment.
-9. Run a read-only observation session and confirm the feed recovers safely from interruptions. Do not start strategy workers yet.
+9. Run read-only index and F&O option observation sessions; confirm the feed recovers safely from interruptions. The `--check-fno-stream` diagnostic must receive one fresh tick for both a nearest common-strike CE/PE pair before reporting success. Do not start strategy workers yet.
 
 ### Phase B — reliable persistence and lifecycle
 9. Persist raw snapshots and normalized market events to append-only storage.
@@ -244,3 +244,10 @@ Paste this message in the new chat:
 - Added a regression fixture matching the actual INDstocks CSV shape, including exclusion of BANKNIFTY and NIFTY futures.
 - Local verification still required after pulling this commit: Ruff, pytest, then python main.py --check-fno. The diagnostic script under local scripts/ is temporary and is not required by the application.
 - This is an instrument-master mapping milestone only. It does not verify F&O WebSocket subscriptions or quote/Greeks freshness and does not start strategies or place orders.
+
+### 2026-12-02 — F&O LTP WebSocket diagnostic added
+- Official INDstocks documentation confirms price-feed subscriptions use `action=subscribe`, `mode=ltp`, `instruments=["NFO:SECURITY_ID"]`, the Authorization handshake header, and an LTP envelope with `instrument`, epoch-millisecond `timestamp`, and `data.ltp`. Quote-mode response fields remain intentionally unused.
+- Added a deterministic selector for the nearest strike that has both CE and PE rows in the validated NIFTY expiry master. It does not select a trade or infer Greeks.
+- Added `python main.py --check-fno-stream`, which subscribes to only that verified CE/PE pair and succeeds only after a fresh LTP event is received for both tokens within the configured timeout. Missing tokens are reported explicitly. This is a diagnostic only; it starts no strategy worker and sends no broker order.
+- Added unit coverage for nearest common-strike selection and invalid/missing pairs. Live F&O WebSocket validation remains pending until the user runs the diagnostic during market hours.
+- Local cleanup: the temporary `scripts/inspect_fno_master.py` helper was removed after its schema investigation; `*.egg-info/` was added to the user's local `.gitignore` and is not yet committed to the branch.
