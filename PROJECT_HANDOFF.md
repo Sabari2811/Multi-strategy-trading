@@ -301,6 +301,7 @@ Paste this message in the new chat:
 - PR #2 was merged into main with merge commit `2bd93c8`.
 - User fast-forwarded local main to `2bd93c8`, created local branch `feature/persisted-market-runtime`, and preserved the local unstaged `.gitignore` change.
 - Added `src/nifty_engine/runtime.py` with `run_paper_market_data`: it wraps the provider in `PersistingMarketDataProvider`, persists each unique event before publishing to the existing parallel engine, propagates storage errors (fail closed), and supports a bounded count of successfully published unique events.
+- `IndstocksPriceWebSocket` now implements the shared `MarketDataProvider` contract directly, allowing its validated LTP stream to be passed into the persisted runtime without another adapter layer. A contract test verifies this relationship.
 - Added `tests/test_runtime.py` covering unique-event fan-out, duplicate suppression, persistence failure blocking worker delivery, and event-limit validation.
 - This function does not create or activate workers. It requires an explicitly constructed engine and worker task from its caller. An empty engine can be used for persisted observation only.
 - This is an integration primitive, not yet an operational live runtime. INDstocks WebSocket adaptation, continuous-run lifecycle/stop handling, queue backpressure policy, candle construction and quote/Greeks alignment remain pending.
