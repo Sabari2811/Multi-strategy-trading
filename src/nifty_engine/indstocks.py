@@ -31,6 +31,45 @@ class IndstocksAuthenticationError(IndstocksError):
     """The INDstocks access token is missing, expired, replaced, or revoked."""
 
 
+def filter_nifty_option_contracts(
+    rows: list[dict[str, str]],
+    expiry: str,
+) -> list[dict[str, str]]:
+    """Return validated NSE NIFTY index-option rows for one exact expiry."""
+    selected = [
+        row for row in rows
+        if row.get("EXCH", "").strip().upper() == "NSE"
+        and row.get("INSTRUMENT_NAME", "").strip().upper() == "OPTIDX"
+        and row.get("SYMBOL_NAME", "").strip().upper() == "NIFTY"
+        and row.get("EXPIRY_DATE", "").strip() == expiry
+    ]
+    if not selected:
+        raise IndstocksError(
+            f"no NSE NIFTY OPTIDX contracts found in source=fno for expiry {expiry}"
+        )
+    required = ("SECURITY_ID", "TRADING_SYMBOL", "STRIKE_PRICE", "OPTION_TYPE", "LOT_UNITS", "TICK_SIZE")
+    for row in selected:
+        missing = [field for field in required if not row.get(field, "").strip()]
+        if missing:
+            raise IndstocksError(
+                f"NIFTY option contract row is missing required fields: {', '.join(missing)}"
+            )
+        if row["OPTION_TYPE"].strip().upper() not in {"CE", "PE"}:
+            raise IndstocksError("NIFTY option contract has an unsupported OPTION_TYPE")
+        try:
+            strike = float(row["STRIKE_PRICE"])
+            lot_size = int(row["LOT_UNITS"])
+            tick_size = float(row["TICK_SIZE"])
+        except ValueError as exc:
+            raise IndstocksError("NIFTY option contract has invalid strike/lot/tick values") from exc
+        if strike <= 0 or lot_size <= 0 or tick_size <= 0:
+            raise IndstocksError("NIFTY option contract has non-positive strike/lot/tick values")
+    return sorted(
+        selected,
+        key=lambda row: (float(row["STRIKE_PRICE"]), row["OPTION_TYPE"].strip().upper()),
+    )
+
+
 class IndstocksMarketDataProvider(MarketDataProvider):
     """Small read-only client for INDstocks REST market-data endpoints."""
 
