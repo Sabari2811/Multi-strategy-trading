@@ -7,6 +7,7 @@ import asyncio
 import csv
 import io
 import logging
+import math
 import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
@@ -38,10 +39,10 @@ def filter_nifty_option_contracts(
     """Return validated NSE NIFTY index-option rows for one exact expiry."""
     selected = [
         row for row in rows
-        if row.get("EXCH", "").strip().upper() == "NSE"
-        and row.get("INSTRUMENT_NAME", "").strip().upper() == "OPTIDX"
-        and row.get("SYMBOL_NAME", "").strip().upper() == "NIFTY"
-        and row.get("EXPIRY_DATE", "").strip() == expiry
+        if str(row.get("EXCH") or "").strip().upper() == "NSE"
+        and str(row.get("INSTRUMENT_NAME") or "").strip().upper() == "OPTIDX"
+        and str(row.get("SYMBOL_NAME") or "").strip().upper() == "NIFTY"
+        and str(row.get("EXPIRY_DATE") or "").strip() == expiry
     ]
     if not selected:
         raise IndstocksError(
@@ -49,7 +50,7 @@ def filter_nifty_option_contracts(
         )
     required = ("SECURITY_ID", "TRADING_SYMBOL", "STRIKE_PRICE", "OPTION_TYPE", "LOT_UNITS", "TICK_SIZE")
     for row in selected:
-        missing = [field for field in required if not row.get(field, "").strip()]
+        missing = [field for field in required if not str(row.get(field) or "").strip()]
         if missing:
             raise IndstocksError(
                 f"NIFTY option contract row is missing required fields: {', '.join(missing)}"
@@ -62,8 +63,17 @@ def filter_nifty_option_contracts(
             tick_size = float(row["TICK_SIZE"])
         except ValueError as exc:
             raise IndstocksError("NIFTY option contract has invalid strike/lot/tick values") from exc
-        if strike <= 0 or lot_size <= 0 or tick_size <= 0:
-            raise IndstocksError("NIFTY option contract has non-positive strike/lot/tick values")
+        if (
+            not math.isfinite(strike)
+            or not math.isfinite(tick_size)
+            or strike <= 0
+            or lot_size <= 0
+            or tick_size <= 0
+        ):
+            raise IndstocksError("NIFTY option contract has non-positive or non-finite values")
+    option_types = {row["OPTION_TYPE"].strip().upper() for row in selected}
+    if option_types != {"CE", "PE"}:
+        raise IndstocksError("NIFTY option master must contain both CE and PE contracts")
     return sorted(
         selected,
         key=lambda row: (float(row["STRIKE_PRICE"]), row["OPTION_TYPE"].strip().upper()),
