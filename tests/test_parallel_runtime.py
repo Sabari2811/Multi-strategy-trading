@@ -47,7 +47,6 @@ class PayloadEditor(Strategy):
         if self.edit:
             event.payload["nested"]["value"] = "changed"
         self.seen.append(event.payload["nested"]["value"])
-        return None
 
 
 def test_each_worker_gets_a_private_deep_copy_during_parallel_publish():
