@@ -28,7 +28,7 @@ Non-negotiable requirements:
 Repository: `Sabari2811/Multi-strategy-trading`
 
 - PR #1 — backend foundation: **merged** into `main`.
-- PR #2 — INDstocks read-only adapter: open draft PR from `feature/indstocks-readonly-data`; at last inspection its base was `feature/backend-foundation`. Since PR #1 is merged, retarget PR #2 to `main` after confirming the branch is based on the merged foundation. Do not merge without reviewing CI and diff.
+- PR #2 — INDstocks read-only adapter: open draft PR from `feature/indstocks-readonly-data` targeting `main` (verified 2026-12-02). Do not merge until the latest diff, local tests and CI are reviewed.
 - Active branch: `feature/indstocks-readonly-data`.
 - Latest known data-adapter code commit before the handoff docs: `eac9425558d1cd72b967492b4f18d528498260a2`.
 - Handoff strategy-document commits are recorded in Git history after that commit. Check branch HEAD before pulling.
@@ -260,3 +260,30 @@ Paste this message in the new chat:
 - This confirms two successful option-token subscriptions and one fresh LTP event for each side per diagnostic run. It is not yet a continuous-stream/reconnect soak test, nor does it validate quote depth, Greeks, option-chain/WebSocket timestamp alignment, or strategy readiness.
 - Paper-only/read-only boundary unchanged: no strategy workers or broker orders were started.
 - Next: implement a bounded multi-tick observation/reconnect diagnostic, then validate timestamp alignment and normalized market-data handling before strategy workers are considered.
+
+
+## 10. Latest continuation update — 2026-12-02 (Strategy 01 + shared persistence)
+
+### Strategy 01 decisions now approved
+- NIFTY spot 5-minute candles: session VWAP, EMA(9), EMA(21), MACD(12,26,9).
+- Selected option premium 5-minute candles: ATR(14).
+- Bullish: EMA(9) crosses above EMA(21), then MACD line crosses above its signal line within the next 3 completed spot candles.
+- Bearish: EMA(9) crosses below EMA(21), then MACD line crosses below its signal line within the next 3 completed spot candles.
+- No MACD confirmation by the third completed candle expires the setup.
+- Evaluate after the confirmation candle closes; paper entry must use the next eligible validated option quote.
+- Still unresolved: VWAP's actual entry/filter rule; EMA/MACD reset and repeated-cross semantics; ATR multiplier; strike/expiry selection; Greeks timestamp alignment; sizing; max trades/day; trading window; cooldown; EOD exit. Do not guess.
+
+### Shared data persistence foundation added (implementation not yet locally validated)
+- SQLite now includes `market_events` with event ID idempotency, instrument/provider/feed, event timestamp, optional source timestamp, source timestamp semantics, local receive timestamp and serialized normalized payload.
+- Missing source timestamp remains NULL. INDstocks provider envelope timestamp is stored with its stated limited semantics; it is not relabelled as exchange trade time.
+- SQLite now includes idempotent completed-candle storage keyed by instrument/timeframe/timestamp and a chronological candle read method.
+- `PersistingMarketDataProvider` wraps one underlying provider, persists each event before publishing it, and suppresses duplicate event IDs. This is a reusable persist-before-fan-out layer, not yet wired into the terminal runtime or the five strategy workers.
+- It does not construct candles from LTP ticks. Historical candle normalization and validated candle completion are separate pending tasks.
+- New tests cover event idempotency, timestamp provenance, NULL source timestamps, candle persistence/order, and persist-before-publish behavior.
+- The user must pull the latest branch and run Ruff/pytest before this milestone can be marked validated. GitHub Actions returned no workflow run for the latest test commit; do not report CI success.
+
+### Latest repository status
+- PR #2 remains open and draft, targeting `main`; no merge performed.
+- Two independent local F&O WebSocket diagnostics previously succeeded for one fresh CE and one fresh PE LTP event per run. This is not a continuous-feed soak test or quote/Greeks validation.
+- User-local uncommitted `.gitignore` change adding `*.egg-info/` is outside GitHub and must be preserved. Do not reset, stash, or overwrite it.
+- Do not start Strategy 01 or any other strategy worker until the common ingestion, timestamp alignment, quote validation and paper execution prerequisites are complete.
