@@ -87,3 +87,12 @@ This log records user requirements, explicit decisions, implementation milestone
 - Added nearest common-strike CE/PE selection from the validated next-expiry NIFTY master and a CLI diagnostic that requires one fresh tick for each selected option token.
 - Timeout and missing-token outcomes are explicit; no strategy worker or broker order is started. Mocked tests cover pair selection, missing pair and invalid spot.
 - Live option WebSocket behavior remains unverified until the local diagnostic is run during market hours.
+
+
+### 2026-12-02 — NIFTY F&O option WebSocket ticks verified twice
+- User pulled the F&O LTP WebSocket diagnostic and confirmed local validation: `ruff check .` passed; `pytest -q` reported **38 passed in 1.19s**; `python main.py --help` showed the new diagnostic options.
+- First live run of `python main.py --check-fno-stream --fno-stream-timeout 45` succeeded for expiry 2026-12-08, underlying 25601.60, strike 25600: CE `NFO:42745` LTP 224.50 and PE `NFO:42746` LTP 174.80; both carried provider timestamp 1796201324280 ms.
+- Second independent run also succeeded: underlying 25601.35, same verified CE/PE tokens and strike; CE LTP 226.40 and PE LTP 172.95; both carried provider timestamp 1796201341868 ms.
+- This confirms two successful option-token subscriptions and one fresh LTP event for each side per diagnostic run. It is not yet a continuous-stream/reconnect soak test, nor does it validate quote depth, Greeks, option-chain/WebSocket timestamp alignment, or strategy readiness.
+- Paper-only/read-only boundary unchanged: no strategy workers or broker orders were started.
+- Next: implement a bounded multi-tick observation/reconnect diagnostic, then validate timestamp alignment and normalized market-data handling before strategy workers are considered.
