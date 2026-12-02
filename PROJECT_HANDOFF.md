@@ -251,3 +251,12 @@ Paste this message in the new chat:
 - Added `python main.py --check-fno-stream`, which subscribes to only that verified CE/PE pair and succeeds only after a fresh LTP event is received for both tokens within the configured timeout. Missing tokens are reported explicitly. This is a diagnostic only; it starts no strategy worker and sends no broker order.
 - Added unit coverage for nearest common-strike selection and invalid/missing pairs. Live F&O WebSocket validation remains pending until the user runs the diagnostic during market hours.
 - Local cleanup: the temporary `scripts/inspect_fno_master.py` helper was removed after its schema investigation; `*.egg-info/` was added to the user's local `.gitignore` and is not yet committed to the branch.
+
+
+### 2026-12-02 — NIFTY F&O option WebSocket ticks verified twice
+- User pulled the F&O LTP WebSocket diagnostic and confirmed local validation: `ruff check .` passed; `pytest -q` reported **38 passed in 1.19s**; `python main.py --help` showed the new diagnostic options.
+- First live run of `python main.py --check-fno-stream --fno-stream-timeout 45` succeeded for expiry 2026-12-08, underlying 25601.60, strike 25600: CE `NFO:42745` LTP 224.50 and PE `NFO:42746` LTP 174.80; both carried provider timestamp 1796201324280 ms.
+- Second independent run also succeeded: underlying 25601.35, same verified CE/PE tokens and strike; CE LTP 226.40 and PE LTP 172.95; both carried provider timestamp 1796201341868 ms.
+- This confirms two successful option-token subscriptions and one fresh LTP event for each side per diagnostic run. It is not yet a continuous-stream/reconnect soak test, nor does it validate quote depth, Greeks, option-chain/WebSocket timestamp alignment, or strategy readiness.
+- Paper-only/read-only boundary unchanged: no strategy workers or broker orders were started.
+- Next: implement a bounded multi-tick observation/reconnect diagnostic, then validate timestamp alignment and normalized market-data handling before strategy workers are considered.
