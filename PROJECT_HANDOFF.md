@@ -235,3 +235,12 @@ Paste this message in the new chat:
 - Created five separate strategy handoff documents under `docs/strategies/` and a project decision/progress log.
 - Reviewed official INDstocks WebSocket and instrument-master docs. Added a read-only LTP WebSocket client, token-format helper and `--check-stream` one-tick command; local WebSocket validation remains pending.
 - Next focus is local WebSocket handshake/tick validation, NIFTY F&O instrument mapping, normalized schema and feed freshness safeguards. No strategy code should be enabled before those are complete.
+
+### 2026-12-02 — INDstocks F&O master schema verified; parser correction
+- User successfully retrieved the live source=fno CSV locally: 89,671 rows and 23 documented columns.
+- The user's NIFTY-containing diagnostic showed 11,191 rows across NIFTY-family underlyings: 11,176 OPTIDX rows and 15 FUTIDX rows. For these rows, EXCH=NSE, SEGMENT=D, SYMBOL_NAME is blank, and OPTION_TYPE is CE/PE for options.
+- Actual NIFTY option rows populate UNDERLYING_SCRIP_NAME=NIFTY; the expiry master returns ISO YYYY-MM-DD, while CSV EXPIRY_DATE is MM/DD/YYYY HH:MM (e.g. 12/08/2026 14:00). This explains the previous false empty result: the filter depended on blank SYMBOL_NAME and compared incompatible expiry formats.
+- Corrected the contract filter to use UNDERLYING_SCRIP_NAME with SYMBOL_NAME as a compatibility fallback, normalize supported expiry formats, and retain strict NSE + OPTIDX + exact underlying + exact expiry + required contract metadata checks. SEGMENT=D is accepted because it is the observed derivatives segment; no segment assumption is used.
+- Added a regression fixture matching the actual INDstocks CSV shape, including exclusion of BANKNIFTY and NIFTY futures.
+- Local verification still required after pulling this commit: Ruff, pytest, then python main.py --check-fno. The diagnostic script under local scripts/ is temporary and is not required by the application.
+- This is an instrument-master mapping milestone only. It does not verify F&O WebSocket subscriptions or quote/Greeks freshness and does not start strategies or place orders.
