@@ -201,7 +201,7 @@ class IndstocksPriceWebSocket:
                 LOGGER.warning("INDstocks WebSocket handshake failed: %s", exc)
             except (ConnectionClosed, OSError, TimeoutError) as exc:
                 LOGGER.warning("INDstocks WebSocket disconnected: %s", exc)
-            except Exception as exc:
+            except Exception:
                 LOGGER.exception("Unexpected INDstocks WebSocket failure")
 
             await asyncio.sleep(delay)
