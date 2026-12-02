@@ -32,18 +32,48 @@ class IndstocksAuthenticationError(IndstocksError):
     """The INDstocks access token is missing, expired, replaced, or revoked."""
 
 
+def _normalise_instrument_expiry(value: str | None) -> str | None:
+    """Convert supported INDstocks instrument-master expiry formats to ISO dates."""
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    for fmt in ("%Y-%m-%d", "%m/%d/%Y %H:%M", "%m/%d/%Y"):
+        try:
+            return datetime.strptime(raw, fmt).date().isoformat()
+        except ValueError:
+            continue
+    return None
+
+
 def filter_nifty_option_contracts(
     rows: list[dict[str, str]],
     expiry: str,
 ) -> list[dict[str, str]]:
-    """Return validated NSE NIFTY index-option rows for one exact expiry."""
-    selected = [
-        row for row in rows
-        if str(row.get("EXCH") or "").strip().upper() == "NSE"
-        and str(row.get("INSTRUMENT_NAME") or "").strip().upper() == "OPTIDX"
-        and str(row.get("SYMBOL_NAME") or "").strip().upper() == "NIFTY"
-        and str(row.get("EXPIRY_DATE") or "").strip() == expiry
-    ]
+    """Return validated NSE NIFTY index-option rows for one exact expiry.
+
+    INDstocks' current F&O master leaves SYMBOL_NAME empty and supplies the
+    underlying in UNDERLYING_SCRIP_NAME. Its EXPIRY_DATE is formatted as
+    MM/DD/YYYY HH:MM, unlike the ISO expiry returned by the expiries endpoint.
+    """
+    try:
+        target_expiry = datetime.strptime(expiry, "%Y-%m-%d").date().isoformat()
+    except ValueError as exc:
+        raise ValueError("expiry must use YYYY-MM-DD") from exc
+
+    selected = []
+    for row in rows:
+        underlying = (
+            str(row.get("UNDERLYING_SCRIP_NAME") or "").strip()
+            or str(row.get("SYMBOL_NAME") or "").strip()
+        )
+        if (
+            str(row.get("EXCH") or "").strip().upper() != "NSE"
+            or str(row.get("INSTRUMENT_NAME") or "").strip().upper() != "OPTIDX"
+            or underlying.upper() != "NIFTY"
+            or _normalise_instrument_expiry(row.get("EXPIRY_DATE")) != target_expiry
+        ):
+            continue
+        selected.append(row)
     if not selected:
         raise IndstocksError(
             f"no NSE NIFTY OPTIDX contracts found in source=fno for expiry {expiry}"
