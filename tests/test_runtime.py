@@ -28,7 +28,6 @@ class EventRecorder(Strategy):
 
     def on_market_event(self, event):
         self.events.append(event.event_id)
-        return None
 
 
 def make_event(event_id):
