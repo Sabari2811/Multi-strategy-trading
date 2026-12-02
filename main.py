@@ -6,7 +6,11 @@ import os
 
 from dotenv import load_dotenv
 
-from nifty_engine.indstocks import IndstocksError, IndstocksMarketDataProvider
+from nifty_engine.indstocks import (
+    IndstocksError,
+    IndstocksMarketDataProvider,
+    filter_nifty_option_contracts,
+)
 from nifty_engine.indstocks_ws import (
     IndstocksPriceWebSocket,
     IndstocksWebSocketError,
@@ -44,6 +48,44 @@ async def check_market_data() -> int:
         return 0
     except (IndstocksError, ValueError) as exc:
         print(f"MARKET-DATA CHECK FAILED: {exc}")
+        print("No strategy was started and no order was sent.")
+        return 1
+
+
+async def check_fno_contracts() -> int:
+    """Inspect the live NIFTY option-contract master; this sends no orders."""
+    try:
+        provider = make_provider()
+        async with provider:
+            expiry = await provider.get_next_expiry()
+            chain = await provider.get_option_chain(expiry)
+            spot = float(chain["underlying_ltp"])
+            if spot <= 0:
+                raise IndstocksError("option-chain underlying_ltp is not positive")
+            rows = await provider.get_instruments("fno")
+            contracts = filter_nifty_option_contracts(rows, expiry)
+            lot_sizes = sorted({int(row["LOT_UNITS"]) for row in contracts})
+            strikes = sorted({float(row["STRIKE_PRICE"]) for row in contracts})
+            nearest_strikes = sorted(strikes, key=lambda strike: abs(strike - spot))[:3]
+            selected = [row for row in contracts if float(row["STRIKE_PRICE"]) in nearest_strikes]
+            print("INDSTOCKS NIFTY F&O MASTER CHECK | READ ONLY")
+            print(f"Expiry          : {expiry}")
+            print(f"Option contracts: {len(contracts)}")
+            print(f"Underlying LTP  : {spot}")
+            print(f"Lot size(s)     : {', '.join(map(str, lot_sizes))}")
+            print("Nearest contracts (master mapping only; not a trade recommendation):")
+            for row in selected:
+                ws_token = websocket_instrument_token("fno", row["EXCH"], row["SECURITY_ID"])
+                print(
+                    f"  {row['TRADING_SYMBOL']} | {row['OPTION_TYPE']} "
+                    f"| strike {row['STRIKE_PRICE']} | lot {row['LOT_UNITS']} "
+                    f"| security {row['SECURITY_ID']} | WS {ws_token}"
+                )
+            print("Result          : NIFTY option IDs and contract metadata validated")
+            print("Execution       : no strategy or broker order was started")
+        return 0
+    except (IndstocksError, ValueError, KeyError, TypeError) as exc:
+        print(f"F&O MASTER CHECK FAILED: {exc}")
         print("No strategy was started and no order was sent.")
         return 1
 
@@ -109,6 +151,11 @@ def main() -> int:
         help="verify the INDstocks token and fetch one NIFTY option-chain snapshot",
     )
     parser.add_argument(
+        "--check-fno",
+        action="store_true",
+        help="validate NIFTY option contract IDs and metadata from the read-only F&O master",
+    )
+    parser.add_argument(
         "--check-stream",
         action="store_true",
         help="subscribe to the read-only NIFTY index LTP WebSocket and wait for one tick",
@@ -126,10 +173,13 @@ def main() -> int:
     print("=" * 68)
     print("Execution : simulated only; broker order APIs are not implemented")
     print("Strategies: five isolated workers are planned; signal rules are still being built")
-    if args.check_data and args.check_stream:
-        parser.error("choose only one of --check-data or --check-stream")
+    selected_checks = sum((args.check_data, args.check_fno, args.check_stream))
+    if selected_checks > 1:
+        parser.error("choose only one of --check-data, --check-fno, or --check-stream")
     if args.check_data:
         return asyncio.run(check_market_data())
+    if args.check_fno:
+        return asyncio.run(check_fno_contracts())
     if args.check_stream:
         if args.stream_timeout <= 0:
             parser.error("--stream-timeout must be positive")
@@ -138,7 +188,7 @@ def main() -> int:
     token_present = bool(os.getenv("INDSTOCKS_ACCESS_TOKEN", "").strip())
     print(f"Market data: {'token configured' if token_present else 'not configured'}")
     print()
-    print("SAFE IDLE: run --check-data for REST or --check-stream for one live LTP tick.")
+    print("SAFE IDLE: use --check-data, --check-fno, or --check-stream for read-only diagnostics.")
     print("No strategies are running. No orders have been sent.")
     return 0
 
