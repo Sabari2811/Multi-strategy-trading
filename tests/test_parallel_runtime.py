@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from nifty_engine.engine import ParallelStrategyEngine
 from nifty_engine.models import MarketEvent, SignalAction, StrategySignal
@@ -25,7 +25,7 @@ def test_concurrent_workers_each_receive_every_event():
         a, b = Recorder("A"), Recorder("B")
         engine = ParallelStrategyEngine([StrategyWorker(a), StrategyWorker(b)])
         task = asyncio.create_task(engine.run())
-        event = MarketEvent("e1", datetime.now(timezone.utc), "NIFTY", {})
+        event = MarketEvent("e1", datetime.now(UTC), "NIFTY", {})
         await engine.publish(event)
         await engine.wait_until_idle()
         await engine.stop()
