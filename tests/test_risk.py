@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from nifty_engine.config import StrategyConfig
 from nifty_engine.models import Side, SignalAction, StrategySignal
@@ -6,18 +6,18 @@ from nifty_engine.risk import RiskGuard
 
 
 def make_signal(**overrides):
-    values = dict(
-        strategy_id="S1",
-        signal_id="sig-1",
-        timestamp=datetime.now(timezone.utc),
-        action=SignalAction.ENTER,
-        reason="test",
-        instrument="NIFTY_TEST_CE",
-        side=Side.BUY,
-        quantity=1,
-        reference_price=100.0,
-        planned_max_loss_inr=500.0,
-    )
+    values = {
+        "strategy_id": "S1",
+        "signal_id": "sig-1",
+        "timestamp": datetime.now(UTC),
+        "action": SignalAction.ENTER,
+        "reason": "test",
+        "instrument": "NIFTY_TEST_CE",
+        "side": Side.BUY,
+        "quantity": 1,
+        "reference_price": 100.0,
+        "planned_max_loss_inr": 500.0,
+    }
     values.update(overrides)
     return StrategySignal(**values)
 
