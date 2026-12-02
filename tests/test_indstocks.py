@@ -96,3 +96,51 @@ async def test_validates_historical_request_batch_size():
             ["A", "B", "C", "D", "E", "F"], "1minute", 1, 2
         )
     await client.aclose()
+
+def test_filters_and_validates_nifty_option_contract_master_rows():
+    from nifty_engine.indstocks import filter_nifty_option_contracts
+
+    rows = [
+        {
+            "EXCH": "NSE", "INSTRUMENT_NAME": "OPTIDX", "SYMBOL_NAME": "NIFTY",
+            "EXPIRY_DATE": "2026-12-08", "SECURITY_ID": "111",
+            "TRADING_SYMBOL": "NIFTY08DEC26CE25000", "STRIKE_PRICE": "25000",
+            "OPTION_TYPE": "CE", "LOT_UNITS": "65", "TICK_SIZE": "0.05",
+        },
+        {
+            "EXCH": "NSE", "INSTRUMENT_NAME": "OPTIDX", "SYMBOL_NAME": "NIFTY",
+            "EXPIRY_DATE": "2026-12-08", "SECURITY_ID": "112",
+            "TRADING_SYMBOL": "NIFTY08DEC26PE25000", "STRIKE_PRICE": "25000",
+            "OPTION_TYPE": "PE", "LOT_UNITS": "65", "TICK_SIZE": "0.05",
+        },
+        {
+            "EXCH": "NSE", "INSTRUMENT_NAME": "OPTIDX", "SYMBOL_NAME": "BANKNIFTY",
+            "EXPIRY_DATE": "2026-12-08", "SECURITY_ID": "113",
+            "TRADING_SYMBOL": "BANKNIFTY", "STRIKE_PRICE": "50000",
+            "OPTION_TYPE": "CE", "LOT_UNITS": "30", "TICK_SIZE": "0.05",
+        },
+    ]
+    contracts = filter_nifty_option_contracts(rows, "2026-12-08")
+    assert [row["SECURITY_ID"] for row in contracts] == ["111", "112"]
+    assert {row["OPTION_TYPE"] for row in contracts} == {"CE", "PE"}
+
+
+def test_rejects_nifty_option_contract_with_invalid_lot_size():
+    from nifty_engine.indstocks import filter_nifty_option_contracts
+
+    row = {
+        "EXCH": "NSE", "INSTRUMENT_NAME": "OPTIDX", "SYMBOL_NAME": "NIFTY",
+        "EXPIRY_DATE": "2026-12-08", "SECURITY_ID": "111",
+        "TRADING_SYMBOL": "NIFTY08DEC26CE25000", "STRIKE_PRICE": "25000",
+        "OPTION_TYPE": "CE", "LOT_UNITS": "0", "TICK_SIZE": "0.05",
+    }
+    with pytest.raises(IndstocksError, match="non-positive"):
+        filter_nifty_option_contracts([row], "2026-12-08")
+
+
+def test_rejects_empty_nifty_option_contract_selection():
+    from nifty_engine.indstocks import filter_nifty_option_contracts
+
+    with pytest.raises(IndstocksError, match="no NSE NIFTY OPTIDX"):
+        filter_nifty_option_contracts([], "2026-12-08")
+
