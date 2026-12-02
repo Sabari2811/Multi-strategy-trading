@@ -59,11 +59,11 @@ def decode_ltp_message(
     last_timestamp_by_token: dict[str, int] | None = None,
 ) -> MarketEvent | None:
     """Decode one documented LTP frame; return None for heartbeat/other message modes."""
-    if isinstance(raw_message, bytes):
-        raw_message = raw_message.decode("utf-8")
-    if raw_message.strip().lower() in {"ping", "pong", "heartbeat"}:
-        return None
     try:
+        if isinstance(raw_message, bytes):
+            raw_message = raw_message.decode("utf-8")
+        if raw_message.strip().lower() in {"ping", "pong", "heartbeat"}:
+            return None
         message = json.loads(raw_message)
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise IndstocksWebSocketError("price feed sent invalid JSON") from exc
