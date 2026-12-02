@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+import sqlite3
 
 import pytest
 
@@ -57,5 +58,5 @@ async def test_persisting_provider_propagates_store_failure(tmp_path):
     provider = PersistingMarketDataProvider(StubMarketDataProvider([event]), store)
     store.close()
 
-    with pytest.raises(Exception):
+    with pytest.raises(sqlite3.ProgrammingError):
         _ = [item async for item in provider.stream()]
