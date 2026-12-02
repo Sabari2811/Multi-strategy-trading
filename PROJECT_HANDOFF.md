@@ -205,6 +205,17 @@ Paste this message in the new chat:
 
 ## 10. Change log
 
+### 2026-12-02 — WebSocket double-encoded frame diagnosis and parser fix
+- User pulled diagnostic commit `857dd2e`; local editable install succeeded.
+- Local validation after the diagnostic patch: Ruff passed; **29 tests passed in 0.71s**.
+- `python main.py --check-stream` received repeated frames whose text content is a JSON-encoded string containing the documented LTP object. The inner payload was `mode=ltp`, `instrument=40000001`, epoch-ms `timestamp`, and `data.ltp` (sample LTP 25552.7). This confirms the socket is delivering NIFTY LTP-shaped frames, but the parser rejected them before validating timestamps or emitting events.
+- Updated `decode_ltp_message` to decode exactly one additional JSON layer when the outer JSON value is a string, then require the result to be an object. Arbitrary recursive unwrapping remains disallowed.
+- Added tests for the observed double-encoded format and for rejecting a JSON string that does not contain a valid object.
+- Parser fix commit: `a27b5ec1a9de7024d315a997045ce13f51c64342`; test commit: `b369e37a49c160d084c0cf22985349dd39aa7aad`.
+- **Next local validation:** pull the branch, run Ruff and pytest, then run `python main.py --check-stream` during NSE market hours. A successful one-tick result will verify parsing/freshness for the index LTP path only; it does not validate F&O contracts, quote fields, Greeks, or the full strategy feed.
+- Do not start strategies or merge PR #2 yet. Continue to verify F&O instrument mappings and payloads after the index stream succeeds.
+
+
 ### 2026-12-02
 - User confirmed local Windows dependency install now succeeds after adding `tzdata`.
 - Local lint passed and all 20 tests passed.
