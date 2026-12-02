@@ -148,15 +148,16 @@ The five strategy families and many high-level rules have been captured. Several
 
 ## 7. Next execution plan — do this in order
 
-### Phase A — complete and validate market-data foundation (next work)
-1. Inspect official INDstocks documentation and confirm the currently supported WebSocket endpoint, authentication, subscription format, message schema, heartbeat and reconnect behavior. Do not guess endpoint names or payloads.
-2. Add WebSocket market-price feed as a separate read-only component if the documented API supports it. Keep REST option-chain snapshots for Greeks/OI if necessary.
-3. Retrieve the live instrument master and verify NIFTY spot and option scrip codes, expiry, strike, CE/PE, lot size and trading symbol. Remove hard-coded assumptions once verified.
-4. Capture representative, sanitized option-chain, instrument-master, historical-candle and WebSocket messages. Never record access tokens or account secrets.
-5. Normalize quotes/chain/candles into explicit typed models with provider/source, instrument identity, source timestamp (nullable), receive timestamp, expiry and sequence/event identity.
-6. Implement stale/out-of-order checks, quote validation, WebSocket heartbeat, reconnect/backoff, token-expiry handling, REST fallback policy and rate-limit controls.
-7. Add mocked tests for message parsing, missing fields, duplicate/out-of-order events, disconnect/reconnect, stale data, malformed messages and timestamp misalignment.
-8. Run a read-only observation session and confirm the feed recovers safely from interruptions. Do not start strategy workers yet.
+### Phase A — complete and validate market-data foundation (current work)
+1. Official INDstocks docs have confirmed the price WebSocket endpoint, Authorization header, LTP/quote subscription modes, SEGMENT:TOKEN format, and LTP envelope example. The implementation uses LTP mode only because the reviewed docs do not define the quote-mode response fields.
+2. Read-only LTP WebSocket client and a one-tick CLI check have been added. Next run `python main.py --check-stream` locally during NSE market hours; this must be validated with the user's own token.
+3. Verify live NIFTY index token using `source=index`; official instrument master lists NIFTY 50 with security ID 40000001. The WebSocket form uses the NIDX prefix; do not assume example token NIDX:26000 is NIFTY.
+4. Retrieve `source=fno` and verify NIFTY option scrip codes, expiry, strike, CE/PE, lot size and trading symbol. Do not infer or hard-code contract IDs.
+5. Capture representative, sanitized option-chain, instrument-master, historical-candle and WebSocket messages. Never record access tokens or account secrets.
+6. Normalize quotes/chain/candles into explicit typed models with provider/source, instrument identity, provider timestamp (nullable), receive timestamp, expiry and sequence/event identity.
+7. Align option-chain Greeks/OI snapshots with WebSocket LTP and candles. Timestamp meaning is not assumed to be exchange trade time.
+8. Add mocked tests for message parsing, missing fields, duplicate/out-of-order events, disconnect/reconnect, stale data, malformed messages and timestamp misalignment.
+9. Run a read-only observation session and confirm the feed recovers safely from interruptions. Do not start strategy workers yet.
 
 ### Phase B — reliable persistence and lifecycle
 9. Persist raw snapshots and normalized market events to append-only storage.
@@ -186,9 +187,9 @@ The five strategy families and many high-level rules have been captured. Several
 
 ## 8. Decisions, constraints and unresolved questions
 
-- **WebSocket:** user has been asked whether the INDstocks dashboard/API provides WebSocket access. Continue by checking official docs independently; if access or schema cannot be verified, ask the user for a sanitized docs excerpt or dashboard capability confirmation, not credentials.
+- **WebSocket:** official INDstocks docs confirm price-feed endpoint `wss://ws-prices.indstocks.com/api/v1/ws/prices`, Authorization header, subscribe action, LTP/quote modes and LTP response envelope. Local live connection still requires validation. Quote-mode response shape was not specified in the reviewed page; do not guess it.
 - **Underlying scrip:** default `40000001` must be checked against instrument master.
-- **Source timestamps:** REST option-chain docs do not provide a source timestamp; local receive time is not equivalent.
+- **Source timestamps:** REST option-chain docs do not provide a source timestamp; local receive time is not equivalent. WebSocket LTP has a provider envelope timestamp in epoch milliseconds, but the reviewed documentation does not define it as exchange trade time.
 - **Historical data:** API wrapper exists, but actual history retrieval and normalization need account-level verification.
 - **Option-chain fields:** verify actual live response fields for CE/PE bid/ask/LTP, volume, OI, change in OI, IV, Delta, Gamma, Theta, Vega, and any timestamp/sequence. Missing values must remain missing.
 - **Exchange calendar:** verify NIFTY expiry schedule, holiday shifts, special sessions and any CAS timing claims using official exchange circulars.
@@ -210,5 +211,6 @@ Paste this message in the new chat:
 - Live INDstocks REST authentication and one NIFTY option-chain snapshot succeeded (expiry 2026-12-08, spot 25568.75, 41 strike rows).
 - Latest known CI for the timezone dependency change passed.
 - PR #1 confirmed merged; PR #2 remains a draft and needs base-branch review/retargeting.
-- Created five separate strategy handoff documents under `docs/strategies/`.
-- Next focus is verified WebSocket integration, instrument master validation, normalized schema and feed freshness safeguards. No strategy code should be enabled before those are complete.
+- Created five separate strategy handoff documents under `docs/strategies/` and a project decision/progress log.
+- Reviewed official INDstocks WebSocket and instrument-master docs. Added a read-only LTP WebSocket client, token-format helper and `--check-stream` one-tick command; local WebSocket validation remains pending.
+- Next focus is local WebSocket handshake/tick validation, NIFTY F&O instrument mapping, normalized schema and feed freshness safeguards. No strategy code should be enabled before those are complete.
