@@ -39,8 +39,8 @@ This log records user requirements, explicit decisions, implementation milestone
 - Five strategy handoff documents and expanded master handoff were added to the active branch.
 
 ## Current engineering focus
-1. Run `python main.py --check-stream` locally during market hours to verify WebSocket authentication and one live NIFTY index LTP tick.
-2. Verify live `source=fno` instrument master, NIFTY option scrip codes, expiry, strike, lot size and symbol mapping.
+1. Index WebSocket milestone: one fresh NIFTY LTP tick was verified locally on 2026-12-02; repeat observation is still needed for reliability.
+2. Run `python main.py --check-fno` locally to verify the live `source=fno` master, NIFTY option scrip codes, expiry, strike, CE/PE, lot size, tick size and trading symbol mapping.
 3. Normalize option-chain, WebSocket quotes and historical candles.
 4. Add timestamp alignment, stale/out-of-order checks, heartbeat, reconnect/backoff and rate-limit protection.
 5. Persist raw snapshots and build complete position lifecycle/restart recovery.
@@ -63,3 +63,12 @@ This log records user requirements, explicit decisions, implementation milestone
 - Make small, reviewable changes with tests.
 - After each milestone, update `PROJECT_HANDOFF.md`, this log and affected strategy handoff.
 - Keep secrets out of logs, commits, chat and test fixtures.
+
+### 2026-12-02 — Index WebSocket tick and F&O contract validation tooling
+- Local user validation after pulling the double-encoded JSON parser fix: Ruff passed and 31 tests passed.
+- python main.py --check-stream returned one fresh NIFTY LTP tick: 25574.45, instrument NIDX:40000001, provider timestamp 1796193819882 ms. This is one successful event only, not a continuous-feed reliability test.
+- GitHub Actions for commit cc67f80 passed; PR #2 is still a draft and now targets main.
+- Added a strict filter for NSE NIFTY OPTIDX contracts in source=fno, validating security ID, trading symbol, expiry, strike, CE/PE, lot units and tick size.
+- Added python main.py --check-fno to inspect nearest contracts and derive NFO:<SECURITY_ID> WebSocket tokens without starting strategies or sending orders.
+- Added three tests for valid selection, invalid metadata and empty selection.
+- Next: user runs the new F&O diagnostic locally and shares its sanitized output. Do not assume current lot size, contract IDs or exact provider rows until observed.
