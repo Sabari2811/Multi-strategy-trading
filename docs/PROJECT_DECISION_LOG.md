@@ -72,3 +72,5 @@ This log records user requirements, explicit decisions, implementation milestone
 - Added python main.py --check-fno to inspect nearest contracts and derive NFO:<SECURITY_ID> WebSocket tokens without starting strategies or sending orders.
 - Added three tests for valid selection, invalid metadata and empty selection.
 - Next: user runs the new F&O diagnostic locally and shares its sanitized output. Do not assume current lot size, contract IDs or exact provider rows until observed.
+
+- Follow-up hardening: F&O contract filter now safely handles missing CSV cells, rejects non-finite/non-positive numeric metadata, and requires both CE and PE sides. Commit `2f56e87`.
