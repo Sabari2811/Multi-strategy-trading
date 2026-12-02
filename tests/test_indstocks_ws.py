@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from nifty_engine.market_data import MarketDataProvider
 from nifty_engine.indstocks_ws import (
     IndstocksPriceWebSocket,
     IndstocksWebSocketError,
@@ -141,3 +142,9 @@ def test_validates_subscription_size_and_tokens():
         IndstocksPriceWebSocket("token", ["40000001"])
     with pytest.raises(ValueError, match="3000"):
         IndstocksPriceWebSocket("token", [f"NFO:{i}" for i in range(3001)])
+
+
+
+def test_indstocks_websocket_implements_shared_market_provider_contract():
+    provider = IndstocksPriceWebSocket("test-token", ["NIDX:40000001"])
+    assert isinstance(provider, MarketDataProvider)
