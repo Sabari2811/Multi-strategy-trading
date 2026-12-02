@@ -1,8 +1,8 @@
 """Concurrent strategy fan-out with isolated worker queues."""
 
 import asyncio
-from copy import deepcopy
 from collections.abc import Awaitable, Callable, Iterable
+from copy import deepcopy
 
 from nifty_engine.models import MarketEvent, StrategySignal
 from nifty_engine.strategy import StrategyWorker
