@@ -16,6 +16,7 @@ from uuid import uuid4
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
+from nifty_engine.market_data import MarketDataProvider
 from nifty_engine.models import MarketEvent
 
 LOGGER = logging.getLogger(__name__)
@@ -131,7 +132,7 @@ def decode_ltp_message(
     )
 
 
-class IndstocksPriceWebSocket:
+class IndstocksPriceWebSocket(MarketDataProvider):
     """Reconnectable read-only LTP stream for a bounded instrument subscription."""
 
     def __init__(

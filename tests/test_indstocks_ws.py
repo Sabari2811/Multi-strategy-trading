@@ -8,6 +8,7 @@ from nifty_engine.indstocks_ws import (
     decode_ltp_message,
     websocket_instrument_token,
 )
+from nifty_engine.market_data import MarketDataProvider
 
 
 def test_builds_websocket_tokens_from_instrument_master_segments():
@@ -141,3 +142,9 @@ def test_validates_subscription_size_and_tokens():
         IndstocksPriceWebSocket("token", ["40000001"])
     with pytest.raises(ValueError, match="3000"):
         IndstocksPriceWebSocket("token", [f"NFO:{i}" for i in range(3001)])
+
+
+
+def test_indstocks_websocket_implements_shared_market_provider_contract():
+    provider = IndstocksPriceWebSocket("test-token", ["NIDX:40000001"])
+    assert isinstance(provider, MarketDataProvider)

@@ -2,7 +2,7 @@
 
 **Last updated:** 2026-12-02  
 **Repository:** https://github.com/Sabari2811/Multi-strategy-trading  
-**Active development branch:** `feature/indstocks-readonly-data`  
+**Active development branch:** `feature/persisted-market-runtime`  
 **Runtime:** Windows + VS Code + PowerShell, Python local virtual environment  
 **Mode:** PAPER ONLY — permanently no live broker execution
 
@@ -294,3 +294,15 @@ Paste this message in the new chat:
 - Ruff changed only import ordering in `tests/test_market_data.py`.
 - Local working tree contains the user's existing `.gitignore` change and the Ruff-fixed test file. The `.gitignore` change must remain untouched; neither local change is included in this documentation commit.
 - Validation covers the persistence primitives and unit tests only. Runtime wiring, continuous-feed reliability, candle construction/normalization, quote validation and strategy readiness remain pending.
+
+
+## 11. Latest continuation update — 2026-12-02 (persisted runtime integration)
+
+- PR #2 was merged into main with merge commit `2bd93c8`.
+- User fast-forwarded local main to `2bd93c8`, created local branch `feature/persisted-market-runtime`, and preserved the local unstaged `.gitignore` change.
+- Added `src/nifty_engine/runtime.py` with `run_paper_market_data`: it wraps the provider in `PersistingMarketDataProvider`, persists each unique event before publishing to the existing parallel engine, propagates storage errors (fail closed), and supports a bounded count of successfully published unique events.
+- `IndstocksPriceWebSocket` now implements the shared `MarketDataProvider` contract directly, allowing its validated LTP stream to be passed into the persisted runtime without another adapter layer. A contract test verifies this relationship.
+- Added `tests/test_runtime.py` covering unique-event fan-out, duplicate suppression, persistence failure blocking worker delivery, and event-limit validation.
+- This function does not create or activate workers. It requires an explicitly constructed engine and worker task from its caller. An empty engine can be used for persisted observation only.
+- This is an integration primitive, not yet an operational live runtime. INDstocks WebSocket adaptation, continuous-run lifecycle/stop handling, queue backpressure policy, candle construction and quote/Greeks alignment remain pending.
+- No strategy was activated, no broker API was added, and no live order capability exists.
