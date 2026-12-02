@@ -27,6 +27,10 @@ class IndstocksError(RuntimeError):
     """A market-data request failed or returned an invalid response."""
 
 
+class IndstocksAuthenticationError(IndstocksError):
+    """The INDstocks access token is missing, expired, replaced, or revoked."""
+
+
 class IndstocksMarketDataProvider(MarketDataProvider):
     """Small read-only client for INDstocks REST market-data endpoints."""
 
@@ -83,7 +87,8 @@ class IndstocksMarketDataProvider(MarketDataProvider):
         except httpx.HTTPStatusError as exc:
             status = exc.response.status_code
             detail = exc.response.text[:500]
-            raise IndstocksError(
+            error_type = IndstocksAuthenticationError if status in {401, 403} else IndstocksError
+            raise error_type(
                 f"INDstocks GET {path} failed (HTTP {status}): {detail}"
             ) from exc
         except httpx.HTTPError as exc:
@@ -215,6 +220,9 @@ class IndstocksMarketDataProvider(MarketDataProvider):
                 delay = self.poll_interval_seconds
                 await asyncio.sleep(self.poll_interval_seconds)
             except asyncio.CancelledError:
+                raise
+            except IndstocksAuthenticationError:
+                LOGGER.exception("INDstocks authentication failed; stopping the data stream")
                 raise
             except (IndstocksError, KeyError, TypeError, ValueError):
                 LOGGER.exception("Market-data poll failed; no strategy event was published")
