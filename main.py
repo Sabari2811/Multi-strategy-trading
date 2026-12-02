@@ -7,15 +7,18 @@ import os
 from dotenv import load_dotenv
 
 from nifty_engine.indstocks import IndstocksError, IndstocksMarketDataProvider
+from nifty_engine.indstocks_ws import (
+    IndstocksWebSocketError,
+    IndstocksPriceWebSocket,
+    websocket_instrument_token,
+)
 
 
-async def check_market_data() -> int:
+def make_provider() -> IndstocksMarketDataProvider:
     token = os.getenv("INDSTOCKS_ACCESS_TOKEN", "").strip()
     if not token:
-        print("ERROR: INDSTOCKS_ACCESS_TOKEN is missing from your local .env file.")
-        return 2
-
-    provider = IndstocksMarketDataProvider(
+        raise ValueError("INDSTOCKS_ACCESS_TOKEN is missing from your local .env file")
+    return IndstocksMarketDataProvider(
         token,
         base_url=os.getenv("INDSTOCKS_BASE_URL", "https://api.indstocks.com"),
         underlying=os.getenv("NIFTY_UNDERLYING", "NIFTY"),
@@ -23,7 +26,11 @@ async def check_market_data() -> int:
         poll_interval_seconds=float(os.getenv("INDSTOCKS_POLL_INTERVAL_SECONDS", "2")),
         strike_count=int(os.getenv("INDSTOCKS_STRIKE_COUNT", "20")),
     )
+
+
+async def check_market_data() -> int:
     try:
+        provider = make_provider()
         async with provider:
             expiry = await provider.get_next_expiry()
             chain = await provider.get_option_chain(expiry)
@@ -35,10 +42,62 @@ async def check_market_data() -> int:
             print("Execution   : PAPER ONLY; no broker order methods are present")
             print("Result      : market-data authentication and option-chain read succeeded")
         return 0
-    except IndstocksError as exc:
+    except (IndstocksError, ValueError) as exc:
         print(f"MARKET-DATA CHECK FAILED: {exc}")
         print("No strategy was started and no order was sent.")
         return 1
+
+
+async def check_market_stream(timeout_seconds: float = 20.0) -> int:
+    """Verify one read-only NIFTY index LTP tick; run during market hours."""
+    stream = None
+    try:
+        provider = make_provider()
+        async with provider:
+            index_rows = await provider.get_instruments("index")
+            nifty_row = next(
+                (
+                    row for row in index_rows
+                    if row.get("EXCH", "").strip().upper() == "NSE"
+                    and row.get("SEGMENT", "").strip().upper() == "NIFTY 50"
+                ),
+                None,
+            )
+            if nifty_row is None or not nifty_row.get("SECURITY_ID", "").strip():
+                raise IndstocksError("NIFTY 50 index token was not found in source=index instrument master")
+
+            ws_token = websocket_instrument_token(
+                "index", nifty_row["EXCH"], nifty_row["SECURITY_ID"]
+            )
+            stream_client = IndstocksPriceWebSocket(
+                os.getenv("INDSTOCKS_ACCESS_TOKEN", ""),
+                [ws_token],
+                url=os.getenv(
+                    "INDSTOCKS_WS_URL",
+                    "wss://ws-prices.indstocks.com/api/v1/ws/prices",
+                ),
+                max_age_seconds=float(os.getenv("INDSTOCKS_WS_MAX_AGE_SECONDS", "5")),
+            )
+            stream = stream_client.stream()
+            event = await asyncio.wait_for(anext(stream), timeout=timeout_seconds)
+            print("INDSTOCKS WEBSOCKET CHECK | READ ONLY")
+            print(f"Instrument  : {ws_token}")
+            print(f"NIFTY LTP   : {event.payload['ltp']}")
+            print(f"Feed time   : {event.payload['provider_timestamp_ms']} (epoch ms)")
+            print(f"Received at : {event.payload['received_at']} (UTC)")
+            print("Result      : one fresh LTP tick received; no strategy or order was started")
+            return 0
+    except TimeoutError:
+        print(f"WEBSOCKET CHECK TIMED OUT: no fresh NIFTY LTP tick within {timeout_seconds:.0f}s.")
+        print("Run during NSE market hours and check network/token access.")
+        return 1
+    except (IndstocksError, IndstocksWebSocketError, ValueError) as exc:
+        print(f"WEBSOCKET CHECK FAILED: {exc}")
+        print("No strategy was started and no order was sent.")
+        return 1
+    finally:
+        if stream is not None:
+            await stream.aclose()
 
 
 def main() -> int:
@@ -49,6 +108,17 @@ def main() -> int:
         action="store_true",
         help="verify the INDstocks token and fetch one NIFTY option-chain snapshot",
     )
+    parser.add_argument(
+        "--check-stream",
+        action="store_true",
+        help="subscribe to the read-only NIFTY index LTP WebSocket and wait for one tick",
+    )
+    parser.add_argument(
+        "--stream-timeout",
+        type=float,
+        default=20.0,
+        help="seconds to wait for the first WebSocket tick (default: 20)",
+    )
     args = parser.parse_args()
 
     print("=" * 68)
@@ -56,13 +126,19 @@ def main() -> int:
     print("=" * 68)
     print("Execution : simulated only; broker order APIs are not implemented")
     print("Strategies: five isolated workers are planned; signal rules are still being built")
+    if args.check_data and args.check_stream:
+        parser.error("choose only one of --check-data or --check-stream")
     if args.check_data:
         return asyncio.run(check_market_data())
+    if args.check_stream:
+        if args.stream_timeout <= 0:
+            parser.error("--stream-timeout must be positive")
+        return asyncio.run(check_market_stream(args.stream_timeout))
 
     token_present = bool(os.getenv("INDSTOCKS_ACCESS_TOKEN", "").strip())
     print(f"Market data: {'token configured' if token_present else 'not configured'}")
     print()
-    print("SAFE IDLE: run 'python main.py --check-data' to verify read-only market data.")
+    print("SAFE IDLE: run --check-data for REST or --check-stream for one live LTP tick.")
     print("No strategies are running. No orders have been sent.")
     return 0
 
