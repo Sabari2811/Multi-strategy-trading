@@ -92,3 +92,28 @@ Use feature branches and pull requests for substantial changes. Keep PROJECT_HAN
 
 ## Current status
 Repository scaffold initialized. No live trading capability is to be implemented. Strategy rules above are partial specifications, not authorization to guess missing parameters.
+
+
+## Milestone 1 — backend foundation (in progress)
+Branch: `feature/backend-foundation`
+
+Implemented:
+- Python package metadata and development tooling (pytest, pytest-asyncio, Ruff).
+- Immutable market/domain models and validated paper-only configuration.
+- Strategy interface and isolated per-strategy worker objects.
+- Parallel event fan-out using a separate bounded queue per strategy.
+- Central risk gate that can reject an entry but does not mutate the strategy signal.
+- Paper fill simulator using bid/ask plus configurable slippage; no broker integration.
+- SQLite audit tables for signals, raw snapshots, and simulated fills.
+- Safe terminal entry point that idles when no market-data adapter is configured.
+- Unit tests for configuration, risk checks, simulated fills, worker isolation, and SQLite persistence.
+- GitHub Actions test workflow for pushes to feature branches and PRs to main.
+
+Not yet implemented:
+- Real market-data adapter (provider selection pending).
+- Strategy 01–05 signal logic.
+- Full positions/SL/target lifecycle and portfolio-level risk aggregation.
+- Historical replay/backtesting and reporting.
+- Local machine test execution and GitHub Actions result verification.
+
+Safety note: this milestone is infrastructure only. It is not a complete trading system and must not be used to make trading decisions.
