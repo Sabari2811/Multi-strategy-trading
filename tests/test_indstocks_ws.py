@@ -3,8 +3,8 @@ import json
 import pytest
 
 from nifty_engine.indstocks_ws import (
-    IndstocksWebSocketError,
     IndstocksPriceWebSocket,
+    IndstocksWebSocketError,
     decode_ltp_message,
     websocket_instrument_token,
 )
