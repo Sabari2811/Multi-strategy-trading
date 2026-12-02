@@ -273,17 +273,24 @@ Paste this message in the new chat:
 - Evaluate after the confirmation candle closes; paper entry must use the next eligible validated option quote.
 - Still unresolved: VWAP's actual entry/filter rule; EMA/MACD reset and repeated-cross semantics; ATR multiplier; strike/expiry selection; Greeks timestamp alignment; sizing; max trades/day; trading window; cooldown; EOD exit. Do not guess.
 
-### Shared data persistence foundation added (implementation not yet locally validated)
+### Shared data persistence foundation added (locally validated)
 - SQLite now includes `market_events` with event ID idempotency, instrument/provider/feed, event timestamp, optional source timestamp, source timestamp semantics, local receive timestamp and serialized normalized payload.
 - Missing source timestamp remains NULL. INDstocks provider envelope timestamp is stored with its stated limited semantics; it is not relabelled as exchange trade time.
 - SQLite now includes idempotent completed-candle storage keyed by instrument/timeframe/timestamp and a chronological candle read method.
 - `PersistingMarketDataProvider` wraps one underlying provider, persists each event before publishing it, and suppresses duplicate event IDs. This is a reusable persist-before-fan-out layer, not yet wired into the terminal runtime or the five strategy workers.
 - It does not construct candles from LTP ticks. Historical candle normalization and validated candle completion are separate pending tasks.
 - New tests cover event idempotency, timestamp provenance, NULL source timestamps, candle persistence/order, and persist-before-publish behavior.
-- The user must pull the latest branch and run Ruff/pytest before this milestone can be marked validated. GitHub Actions returned no workflow run for the latest test commit; do not report CI success.
+- Local validation on 2026-12-02: `ruff check tests/test_market_data.py --fix` corrected one import-order issue; subsequent `ruff check .` passed and `pytest -q` reported **44 passed in 1.64s**. No GitHub Actions run was observed for the latest test commit; do not report CI success.
 
 ### Latest repository status
 - PR #2 remains open and draft, targeting `main`; no merge performed.
 - Two independent local F&O WebSocket diagnostics previously succeeded for one fresh CE and one fresh PE LTP event per run. This is not a continuous-feed soak test or quote/Greeks validation.
 - User-local uncommitted `.gitignore` change adding `*.egg-info/` is outside GitHub and must be preserved. Do not reset, stash, or overwrite it.
 - Do not start Strategy 01 or any other strategy worker until the common ingestion, timestamp alignment, quote validation and paper execution prerequisites are complete.
+
+
+### 2026-12-02 — Shared market persistence local validation
+- User's final local checks: Ruff passed; pytest reported **44 passed in 1.64s**.
+- Ruff changed only import ordering in `tests/test_market_data.py`.
+- Local working tree contains the user's existing `.gitignore` change and the Ruff-fixed test file. The `.gitignore` change must remain untouched; neither local change is included in this documentation commit.
+- Validation covers the persistence primitives and unit tests only. Runtime wiring, continuous-feed reliability, candle construction/normalization, quote validation and strategy readiness remain pending.
