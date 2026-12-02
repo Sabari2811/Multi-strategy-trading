@@ -159,6 +159,7 @@ class IndstocksPriceWebSocket:
     async def stream(self) -> AsyncIterator[MarketEvent]:
         """Yield validated LTP events; reconnect transient failures with bounded backoff."""
         delay = self.reconnect_initial_seconds
+        diagnostic_frames_logged = 0
         while True:
             try:
                 async with self._connect(
@@ -184,8 +185,21 @@ class IndstocksPriceWebSocket:
                                 max_age_seconds=self.max_age_seconds,
                                 last_timestamp_by_token=self._last_timestamp_by_token,
                             )
-                        except IndstocksWebSocketError:
-                            LOGGER.warning("Rejected invalid INDstocks price-feed message", exc_info=True)
+                        except IndstocksWebSocketError as exc:
+                            if diagnostic_frames_logged < 3:
+                                if isinstance(raw_message, bytes):
+                                    preview = repr(raw_message[:300])
+                                    frame_type = "binary"
+                                else:
+                                    preview = repr(raw_message[:300])
+                                    frame_type = "text"
+                                LOGGER.warning(
+                                    "Rejected INDstocks WebSocket frame (%s): %s; preview=%s",
+                                    frame_type,
+                                    exc,
+                                    preview,
+                                )
+                                diagnostic_frames_logged += 1
                             continue
                         if event is not None:
                             yield event
