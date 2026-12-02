@@ -117,3 +117,39 @@ Not yet implemented:
 - Local machine test execution and GitHub Actions result verification.
 
 Safety note: this milestone is infrastructure only. It is not a complete trading system and must not be used to make trading decisions.
+
+
+## Milestone 2 — INDstocks read-only data adapter (initial)
+
+Branch: `feature/indstocks-readonly-data`
+
+Implemented:
+- Read-only INDstocks REST client using documented GET endpoints only.
+- NIFTY upcoming-expiry discovery through `/market/instruments/expiries`.
+- NIFTY option-chain retrieval through `/market/option-chain`, including underlying LTP, CE/PE bid/ask, IV, OI, volume and Greeks when supplied by the API.
+- Instrument-master CSV retrieval for the documented market sources.
+- Historical OHLCV retrieval with provider interval, batch-size, and per-call time-window validation.
+- Controlled option-chain polling with expiry caching and bounded retry delay for transient failures.
+- Authentication failures (401/403) stop the stream instead of retrying indefinitely.
+- Local `.env` configuration and a `python main.py --check-data` connection check.
+- Mocked API tests; no live account token is needed to run unit tests.
+
+Important API/data limitations:
+- INDstocks documents the option-chain response without a source/exchange timestamp. The adapter records client receive time separately; that is not represented as an exchange timestamp and is not sufficient on its own for production trade freshness checks.
+- The initial stream uses REST option-chain polling at a configurable interval (minimum 1 second). API documentation lists 5 data requests/second and a 100,000 data requests/day limit. Expiry discovery is cached for five minutes to reduce calls.
+- WebSocket price streaming is documented and will be integrated separately after the REST schema and local account access are verified. The option-chain Greeks/OI snapshot and the WebSocket LTP feed must be timestamp-aligned before strategies can rely on them.
+- Access tokens expire at 07:00 IST the following day. This version expects the user to refresh the dashboard token in local `.env`; it does not store MPIN/TOTP secrets or auto-generate tokens.
+- This milestone only proves that the read-only data endpoints can be called. It does not start any strategy or simulate any trade.
+
+Still pending:
+- WebSocket quote feed and explicit stale/out-of-order data guard.
+- Robust timestamp alignment and validation between option-chain snapshots, quotes and candles.
+- Confirm instrument identifiers/expiry/lot size against the live NIFTY instrument master.
+- Five independent strategy implementations and final unresolved entry/exit parameters.
+- Per-strategy position lifecycle, SL/target handling, portfolio risk limits, restart recovery.
+- Persistent raw-data archive, complete trade/event ledger, exports and three-month comparison report.
+- Local Windows validation with the user's own INDstocks access token.
+
+Safety:
+- No broker order endpoint is called or implemented by this adapter.
+- Keep the existing backend-foundation PR unmerged until the user has validated it and this branch's CI is green.
