@@ -13,7 +13,7 @@ This log records user requirements, explicit decisions, implementation milestone
 - Accumulate at least three months of paper logs before strategy performance review.
 
 ## User-level strategy decisions captured
-- Strategy 01: 5-minute VWAP, EMA(9), EMA(21), MACD(12,26,9); sequential cross confirmation within three completed candles; option-premium ATR(14) stop; target 1:3. ATR multiplier and indicator source are not finalized.
+- Strategy 01: NIFTY spot 5-minute VWAP, EMA(9), EMA(21), MACD(12,26,9); selected option premium 5-minute ATR(14); target 1:3. Approved sequence: EMA(9)/EMA(21) cross first, then MACD line/signal cross in the same direction within the next 3 completed candles; otherwise expire. VWAP entry/filter role, ATR multiplier, contract selection and sizing remain unresolved.
 - Strategy 02: NIFTY spot 15-minute structure; option premium 5-minute confirmation; price action only; ITM and Delta filter; option-premium swing stop. Objective setup definitions and exits remain open.
 - Strategy 03: previous-session CPR/Camarilla; NIFTY spot 15-minute context; narrow/wide CPR; Camarilla S3/S4 and R3/R4. 5-minute option confirmation is provisional; thresholds and exits remain open.
 - Strategy 04: INR 300,000 paper capital; weekly expiry; defined-risk only; proposed INR 3,000 planned max loss/trade; option-selling/hedging families; second confirmation for proposed adjustments was previously preferred but requires reconfirmation.
@@ -96,3 +96,13 @@ This log records user requirements, explicit decisions, implementation milestone
 - This confirms two successful option-token subscriptions and one fresh LTP event for each side per diagnostic run. It is not yet a continuous-stream/reconnect soak test, nor does it validate quote depth, Greeks, option-chain/WebSocket timestamp alignment, or strategy readiness.
 - Paper-only/read-only boundary unchanged: no strategy workers or broker orders were started.
 - Next: implement a bounded multi-tick observation/reconnect diagnostic, then validate timestamp alignment and normalized market-data handling before strategy workers are considered.
+
+
+### 2026-12-02 — Strategy 01 crossover sequence approved
+- User confirmed the sequential entry event order: bullish EMA(9) cross above EMA(21) first, followed by MACD line cross above signal within the next three completed NIFTY spot 5-minute candles; bearish sequence is the inverse.
+- No MACD confirmation within the three completed-candle window expires the pending setup.
+- Evaluate only after the confirmation candle closes. A future paper entry must use the next eligible validated option quote, never the signal candle close.
+- Confirmed indicator source split: NIFTY spot 5-minute candles for session VWAP, EMA(9), EMA(21), MACD(12,26,9); selected option premium 5-minute candles for ATR(14).
+- VWAP's exact entry/filter role remains unspecified and must not be guessed. ATR multiplier, reset/repeated-cross semantics, contract selection, sizing and session controls remain open.
+- Shared market-data ingestion, normalized storage and reusable derived features are still engineering work; existing worker fan-out and SQLite audit tables do not constitute a complete common data engine.
+- PR #2 is currently open/draft and targets `main`; its description and older handoff text need to be reconciled with the latest two successful CE/PE LTP diagnostic runs.
