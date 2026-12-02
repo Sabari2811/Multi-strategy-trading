@@ -1,4 +1,4 @@
-"""Market-data contracts. Provider implementations are intentionally not selected yet."""
+"""Shared read-only market-data provider contracts and persistence wrapper."""
 
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
@@ -21,7 +21,6 @@ class UnconfiguredMarketDataProvider(MarketDataProvider):
             "No market-data provider configured. Configure a supported data adapter "
             "before starting live market-data paper simulation."
         )
-
 
 
 class PersistingMarketDataProvider(MarketDataProvider):
