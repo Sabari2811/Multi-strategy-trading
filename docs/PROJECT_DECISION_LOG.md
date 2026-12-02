@@ -122,3 +122,12 @@ This log records user requirements, explicit decisions, implementation milestone
 - Subsequent `ruff check .` passed and `pytest -q` reported **44 passed in 1.64s**.
 - Local status showed `.gitignore` (pre-existing user change) and `tests/test_market_data.py` (Ruff import-order fix). The documentation update does not include either local change.
 - The persistence layer's current unit-test scope is validated; runtime integration, continuous feed soak, candle pipeline and quote/Greeks alignment are not yet validated.
+
+
+### 2026-12-02 — Persisted market runtime integration increment
+- PR #2 was merged into `main` at `2bd93c8`; the user's local main was fast-forwarded and a new `feature/persisted-market-runtime` branch was created. The user's local unstaged `.gitignore` change was preserved.
+- Added `run_paper_market_data`, which composes the read-only provider, persist-before-publish wrapper, SQLite store and existing parallel strategy engine.
+- Unique events are persisted before fan-out; duplicate event IDs are suppressed; storage exceptions propagate before downstream publication.
+- Added runtime tests for duplicate suppression, fan-out, fail-closed persistence and a bounded unique-event count.
+- This function does not instantiate or activate strategy workers. No live broker APIs or strategy rules were introduced.
+- Pending: run local Ruff/pytest; adapt the INDstocks WebSocket stream through the provider contract; define continuous-run shutdown and queue/backpressure handling; build validated completed candles; validate quote/Greeks source and timestamp alignment.
