@@ -153,3 +153,8 @@ Still pending:
 Safety:
 - No broker order endpoint is called or implemented by this adapter.
 - Keep the existing backend-foundation PR unmerged until the user has validated it and this branch's CI is green.
+
+
+### Strategy isolation hardening
+- Each worker receives a deep copy of every market event on both the concurrent publish path and deterministic replay path. Nested payload mutation by one strategy therefore cannot alter another strategy's snapshot or the original feed event.
+- Dedicated tests verify this property for parallel queue delivery and replay.
