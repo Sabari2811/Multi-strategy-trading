@@ -55,7 +55,7 @@ Access tokens expire at 07:00 IST the following day. Refresh the local token fro
 
 **Validation note (2026-12-02):** user's Windows machine successfully installed dependencies, passed Ruff, passed all 20 tests, and retrieved one NIFTY REST option-chain snapshot (expiry 2026-12-08, spot LTP 25568.75, 41 strike rows). This verifies a REST snapshot connection only. It does not yet verify continuous WebSocket streaming, source timestamps, instrument mapping or stale-feed safeguards.
 
-The option-chain response does not document a source timestamp. The adapter records local receive time separately and must not treat it as an exchange timestamp. WebSocket streaming and feed freshness validation remain next steps.
+The option-chain response does not document a source timestamp. The adapter records local receive time separately and must not treat it as an exchange timestamp. A read-only LTP WebSocket client is now implemented, but its live connection still needs local validation. The official guide documents the LTP envelope timestamp in epoch milliseconds; it does not establish that this is the exchange trade time. Quote-mode payload structure remains undocumented in the page reviewed, so the client deliberately uses LTP mode only.
 
 ## Run the safe startup check
 ```powershell
