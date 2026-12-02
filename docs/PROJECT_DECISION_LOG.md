@@ -108,10 +108,17 @@ This log records user requirements, explicit decisions, implementation milestone
 - PR #2 is currently open/draft and targets `main`; its description and older handoff text need to be reconciled with the latest two successful CE/PE LTP diagnostic runs.
 
 
-### 2026-12-02 — Shared market persistence foundation added (validation pending)
+### 2026-12-02 — Shared market persistence foundation added (locally validated)
 - Extended SQLite with an idempotent normalized market-event table retaining provider/feed/instrument, event timestamp, nullable source timestamp, source timestamp semantics, local receive timestamp and payload.
 - Added idempotent candle persistence and chronological candle retrieval keyed by instrument/timeframe/timestamp.
 - Added a persist-before-publish provider wrapper. It stores each event once before exposing it to downstream consumers and suppresses duplicate event IDs.
 - The wrapper is not yet wired into the five-worker runtime. It does not build candles from LTP ticks; candle normalization/completion remains a separate task.
 - Added tests for idempotency, timestamp provenance, null source timestamps, candle ordering and provider persistence behavior.
-- Latest commit has no associated GitHub Actions workflow run. Local Ruff/pytest validation is pending; do not mark this milestone complete until user runs tests.
+- No GitHub Actions workflow run was observed for the latest test commit. Local validation on 2026-12-02: Ruff passed after fixing one import-order issue; `pytest -q` reported **44 passed in 1.64s**. Runtime integration and end-to-end feed validation remain pending.
+
+
+### 2026-12-02 — Local validation follow-up
+- User ran `ruff check tests/test_market_data.py --fix`; one import-order issue was fixed.
+- Subsequent `ruff check .` passed and `pytest -q` reported **44 passed in 1.64s**.
+- Local status showed `.gitignore` (pre-existing user change) and `tests/test_market_data.py` (Ruff import-order fix). The documentation update does not include either local change.
+- The persistence layer's current unit-test scope is validated; runtime integration, continuous feed soak, candle pipeline and quote/Greeks alignment are not yet validated.
