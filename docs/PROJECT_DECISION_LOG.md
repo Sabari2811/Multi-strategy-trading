@@ -74,3 +74,10 @@ This log records user requirements, explicit decisions, implementation milestone
 - Next: user runs the new F&O diagnostic locally and shares its sanitized output. Do not assume current lot size, contract IDs or exact provider rows until observed.
 
 - Follow-up hardening: F&O contract filter now safely handles missing CSV cells, rejects non-finite/non-positive numeric metadata, and requires both CE and PE sides. Commit `2f56e87`.
+
+### 2026-12-02 — Actual F&O master schema observed
+- Local diagnostic succeeded after loading the project .env and running the script as a module (python -m scripts.inspect_fno_master).
+- Observed 89,671 total CSV rows, 23 headers, and 11,191 rows containing NIFTY-family text. The diagnostic counted 11,176 OPTIDX rows and 15 FUTIDX rows; the sample confirms NIFTY option rows have UNDERLYING_SCRIP_NAME=NIFTY, blank SYMBOL_NAME, SEGMENT=D, and CSV expiry 12/08/2026 14:00.
+- Root cause of the previous empty selection: filtering on blank SYMBOL_NAME and direct comparison of CSV expiry to ISO API expiry.
+- Parser correction and regression coverage added for the observed provider schema. Pull and run Ruff, pytest, and python main.py --check-fno locally before treating the fix as validated.
+- No F&O WebSocket test or strategy execution has occurred. Paper-only/read-only boundary remains unchanged.
