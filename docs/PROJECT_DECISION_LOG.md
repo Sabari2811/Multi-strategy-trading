@@ -127,7 +127,8 @@ This log records user requirements, explicit decisions, implementation milestone
 ### 2026-12-02 — Persisted market runtime integration increment
 - PR #2 was merged into `main` at `2bd93c8`; the user's local main was fast-forwarded and a new `feature/persisted-market-runtime` branch was created. The user's local unstaged `.gitignore` change was preserved.
 - Added `run_paper_market_data`, which composes the read-only provider, persist-before-publish wrapper, SQLite store and existing parallel strategy engine.
+- `IndstocksPriceWebSocket` now implements `MarketDataProvider` directly; a contract test confirms it can be supplied to the persisted runtime.
 - Unique events are persisted before fan-out; duplicate event IDs are suppressed; storage exceptions propagate before downstream publication.
 - Added runtime tests for duplicate suppression, fan-out, fail-closed persistence and a bounded unique-event count.
 - This function does not instantiate or activate strategy workers. No live broker APIs or strategy rules were introduced.
-- Pending: run local Ruff/pytest; adapt the INDstocks WebSocket stream through the provider contract; define continuous-run shutdown and queue/backpressure handling; build validated completed candles; validate quote/Greeks source and timestamp alignment.
+- Pending: run local Ruff/pytest; define continuous-run shutdown and queue/backpressure handling; build validated completed candles; validate quote/Greeks source and timestamp alignment. The provider interface is wired, but continuous live runtime operation is not yet validated.
