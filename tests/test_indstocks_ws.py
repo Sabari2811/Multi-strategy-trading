@@ -44,6 +44,32 @@ def test_decodes_documented_ltp_frame_and_preserves_provider_timestamp():
     assert last_timestamps["NIDX:40000001"] == 1_780_000_000_000
 
 
+def test_decodes_double_encoded_ltp_frame_received_from_live_feed():
+    inner_frame = json.dumps({
+        "mode": "ltp",
+        "instrument": "40000001",
+        "timestamp": 1_780_000_000_000,
+        "data": {"ltp": 25_552.7},
+    })
+    outer_frame = json.dumps(inner_frame)
+
+    event = decode_ltp_message(
+        outer_frame,
+        ("NIDX:40000001",),
+        now_ms=1_780_000_000_500,
+    )
+
+    assert event is not None
+    assert event.instrument == "NIDX:40000001"
+    assert event.payload["ltp"] == 25_552.7
+    assert event.payload["provider_timestamp_ms"] == 1_780_000_000_000
+
+
+def test_rejects_json_string_that_does_not_contain_an_object():
+    with pytest.raises(IndstocksWebSocketError, match="does not contain a valid JSON object"):
+        decode_ltp_message(json.dumps("not a JSON object"), ("NIDX:40000001",))
+
+
 def test_ignores_heartbeat_and_non_ltp_messages():
     assert decode_ltp_message("ping", ("NIDX:40000001",)) is None
     assert decode_ltp_message(
