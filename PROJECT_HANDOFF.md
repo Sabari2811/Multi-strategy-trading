@@ -1,119 +1,296 @@
-# Multi-Strategy NIFTY Paper Trading Engine
+# Multi-Strategy NIFTY Paper Trading Engine — Master Handoff
 
-## Project intent
-A Windows-laptop application launched from VS Code terminal. Python backend only; no frontend. Five independent NIFTY-options strategy engines run concurrently, with isolated decision state, simulated positions, and audit logs.
+**Last updated:** 2026-12-02  
+**Repository:** https://github.com/Sabari2811/Multi-strategy-trading  
+**Active development branch:** `feature/indstocks-readonly-data`  
+**Runtime:** Windows + VS Code + PowerShell, Python local virtual environment  
+**Mode:** PAPER ONLY — permanently no live broker execution
 
-## Non-negotiable safety boundary
-- PAPER TRADING ONLY.
-- No broker order placement, modification, or cancellation APIs.
-- Market-data access may be connected later, but execution remains an internal simulator.
-- Strategy engines may share read-only market data; they must not share or mutate one another's signals, positions, stops, targets, or P&L.
-- A central risk guard may reject simulated entries/adjustments; it must not rewrite strategy decisions.
-- Never claim that a simulated fill is a real broker fill.
+> This is the source of truth for continuation chats. Read this file first, then the five strategy handoffs under `docs/strategies/`, then the decision log. Update these documents whenever a decision, implementation, test, issue, or milestone changes.
 
-## Strategy registry
+## 1. Project goal and user requirements
 
-### Strategy 01 — VWAP + EMA + MACD
-- NIFTY options.
-- 5-minute signal timeframe.
-- Session VWAP, EMA(9), EMA(21), MACD(12,26,9).
-- Sequential EMA/MACD cross confirmation within 3 completed candles.
-- Entry only after confirmation candle closes; simulate at next available quote.
-- Option-premium ATR(14) stop; multiplier deliberately unresolved and must be selected by out-of-sample backtesting.
-- Target 1:3 based on entry-to-stop distance.
-- Exit only by stop or target.
-- One open position per strategy (initial draft).
-- Strike, expiry, and premium-vs-underlying indicator calculation details require specification confirmation.
+Build a local-first Python application that runs five independent NIFTY-options strategies in parallel from one terminal. There is no frontend requirement.
 
-### Strategy 02 — Pure price action
-- NIFTY spot 15-minute analysis; selected option premium 5-minute confirmation.
-- No indicator-generated entry signals.
-- Price-action library includes support/resistance, swing structure, breakouts/breakdowns, retests, chart patterns and candlestick patterns.
-- Consider all enabled setup families, aligned with broader spot market trend.
-- ITM option only; CE delta > +0.65; PE absolute delta > 0.65.
-- Stop-loss from option-premium swing structure.
-- Target/exit rule remains unresolved.
-- Do not invent the swing buffer, target, or maximum holding period.
+Non-negotiable requirements:
+- Paper trading only. Do not implement broker order placement, modification, cancellation, or live execution.
+- Do not copy code from the user's other repositories (QuantNifty, TechGeek, or any other project). This repository is standalone.
+- Five strategies/modules must have independent state, queues, risk budgets, positions, trade counters, logs and P&L. One strategy must not mutate or influence another strategy's signals/positions.
+- Strategies may consume a shared read-only market-data feed. A central risk guard may reject a proposed action but must not rewrite a strategy's signal.
+- Keep the implementation simple, direct, readable, fail-safe and testable. Avoid unnecessary layers and abstraction.
+- Run locally on the user's Windows laptop using VS Code terminal; no frontend.
+- Use INDstocks/INDmoney read-only market data. API token remains in the user's local `.env`; never ask for it in chat or commit it.
+- Accumulate at least three months of paper-trading evidence before evaluating any next step. Compare strategies individually and jointly.
+- Never claim a paper fill is a broker fill. Never claim the system is fail-proof; it must fail closed when data or risk checks are uncertain.
 
-### Strategy 03 — CPR + Camarilla
-- NIFTY spot 15-minute analysis; option premium 5-minute confirmation (provisional from review).
-- Previous-trading-session CPR and Camarilla levels.
-- CPR classifies market regime (narrow/wide); Camarilla S3/S4 support and R3/R4 resistance levels are the primary trading zones.
-- Support/resistance context.
-- ITM option only; CE delta > +0.65; PE absolute delta > 0.65.
-- Previous-day pivot period selected.
-- Entry and rejection/breakout confirmation details and stop/target rules remain unresolved.
-- Do not invent CPR width thresholds. Proposed percentile methodology needs approval/backtest.
+## 2. Current repository and Git state
 
-### Strategy 04 — NIFTY option selling and hedging
-- Dedicated paper capital allocation: INR 300,000.
-- Weekly expiry.
-- Defined-risk positions only; naked short exposure prohibited.
-- Proposed max planned loss per trade: INR 3,000 including all legs and estimated costs.
-- Strategy families under consideration: bull put spread, bear call spread, iron condor, iron butterfly, hedged short strangle/straddle, butterfly, broken-wing butterfly, calendar, diagonal, ratio structures only when defined-risk.
-- Uses Max Pain and support/resistance plus options analytics (Greeks, IV, OI, volume, liquidity).
-- Dynamic risk-based adjustments; each adjustment must be recorded and revalidated for defined maximum loss.
-- Adjustment confirmation preference was B: generate proposal and require a second confirmation before simulated adjustment.
-- Global ITM/delta filter does not apply to every leg; hedge legs may be ATM/OTM when risk-defined.
-- Aggregate open-risk ceiling, module selection thresholds, exact sizing and adjustment triggers remain unresolved.
+Repository: `Sabari2811/Multi-strategy-trading`
 
-### Strategy 05 — OTM Gamma Blast + daily late-session module
-- Dedicated paper capital allocation: INR 100,000.
-- OTM options; exempt from global ITM/delta filter.
-- 1-minute premium timeframe.
-- Module A: expiry-day Gamma Blast, every NIFTY expiry day, one trade/day.
-- Module B: daily late-session NIFTY-options module, exchange-calendar schedule, one trade/day.
-- Proposed max planned risk: INR 1,000 per trade.
-- On expiry days, late-session module stops new entries and simulates closing its open position by 15:30 IST.
-- Daily module is NOT an actual cash-market Closing Auction Session strategy; NIFTY options remain in the equity derivatives segment.
-- CAS/timing information supplied by user must be independently validated against official exchange circulars before coding schedule logic.
-- Entry, target, stop and signal conditions for both modules remain unresolved.
-- Combined daily risk could reach INR 2,000 if both modules trade; configure an explicit shared Strategy 05 daily cap.
+- PR #1 — backend foundation: **merged** into `main`.
+- PR #2 — INDstocks read-only adapter: open draft PR from `feature/indstocks-readonly-data` targeting `main` (verified 2026-12-02). Do not merge until the latest diff, local tests and CI are reviewed.
+- Active branch: `feature/indstocks-readonly-data`.
+- Latest known data-adapter code commit before the handoff docs: `eac9425558d1cd72b967492b4f18d528498260a2`.
+- Handoff strategy-document commits are recorded in Git history after that commit. Check branch HEAD before pulling.
+- The user's local clone is `D:\Projects\Multi-strategy-trading`.
+- The user has created and activated the repository-local `.venv`. Their active PowerShell prompt was `(.venv) PS D:\Projects\Multi-strategy-trading>`.
 
-## Global contract selection rule
-For Strategies 01–04, intended global filter is ITM only, with CE delta > +0.65 and PE absolute delta > 0.65, except Strategy 04 hedging legs may be ATM/OTM where needed for defined-risk structures. Strategy 05 Gamma Blast and OTM module are exempt. Apply delta only when reliable option Greeks are available and timestamped; otherwise skip the trade rather than infer delta.
+## 3. Verified progress and validation
 
-## Architecture principles
-- One read-only market-data bus/cache with timestamped source data.
-- One isolated worker/context per strategy module.
-- Strategy-specific state, order simulator, position ledger and P&L.
-- Deterministic event processing; no look-ahead in candles/patterns.
-- Simulated fills must use quote/bid-ask and configurable slippage/fees; never assume candle close is fill price.
-- Persist raw source snapshots, candles, indicator/level snapshots, signals (including rejected signals), simulated orders, fills, adjustments, exits, and reasons.
-- SQLite as authoritative local store; append-only JSONL raw/event archive; CSV exports for analysis.
-- IST display; retain source timestamps/timezone.
-- Restart recovery and idempotent event handling.
-- Secrets in local .env only; never commit credentials.
-- Windows-compatible setup and one terminal command to start.
-
-## Development workflow
-inspect -> specify unresolved rules -> implement -> unit tests -> integration tests -> replay/backtest -> commit -> local setup -> paper validation.
-Use feature branches and pull requests for substantial changes. Keep PROJECT_HANDOFF.md current.
-
-## Current status
-Repository scaffold initialized. No live trading capability is to be implemented. Strategy rules above are partial specifications, not authorization to guess missing parameters.
-
-
-## Milestone 1 — backend foundation (in progress)
-Branch: `feature/backend-foundation`
+### Milestone 1 — paper-only backend foundation
+**Status: merged to main (PR #1).**
 
 Implemented:
-- Python package metadata and development tooling (pytest, pytest-asyncio, Ruff).
-- Immutable market/domain models and validated paper-only configuration.
-- Strategy interface and isolated per-strategy worker objects.
-- Parallel event fan-out using a separate bounded queue per strategy.
-- Central risk gate that can reject an entry but does not mutate the strategy signal.
-- Paper fill simulator using bid/ask plus configurable slippage; no broker integration.
-- SQLite audit tables for signals, raw snapshots, and simulated fills.
-- Safe terminal entry point that idles when no market-data adapter is configured.
-- Unit tests for configuration, risk checks, simulated fills, worker isolation, and SQLite persistence.
-- GitHub Actions test workflow for pushes to feature branches and PRs to main.
+- Python package metadata and development tooling.
+- Paper-only validated configuration.
+- Domain models and strategy interface.
+- Separate bounded queue and worker per strategy.
+- Deep-copy isolation of market events in concurrent delivery and deterministic replay.
+- Central risk gate that can reject but not alter a strategy signal.
+- Simulated fill engine using bid/ask and configurable slippage.
+- SQLite audit persistence for signals, raw snapshots and simulated fills.
+- Safe terminal startup and GitHub Actions workflow.
 
-Not yet implemented:
-- Real market-data adapter (provider selection pending).
-- Strategy 01–05 signal logic.
-- Full positions/SL/target lifecycle and portfolio-level risk aggregation.
-- Historical replay/backtesting and reporting.
-- Local machine test execution and GitHub Actions result verification.
+Not implemented yet: real strategy signal rules, full positions lifecycle, portfolio risk aggregation, replay/backtesting and reporting.
 
-Safety note: this milestone is infrastructure only. It is not a complete trading system and must not be used to make trading decisions.
+### Milestone 2 — INDstocks read-only REST adapter
+**Status: implemented on feature branch; local account connectivity verified.**
+
+Implemented:
+- GET-only INDstocks REST adapter.
+- NIFTY expiry discovery.
+- NIFTY option-chain snapshot retrieval.
+- Instrument-master CSV retrieval.
+- Historical OHLCV endpoint wrapper with request validation.
+- Controlled REST polling, expiry caching and bounded transient-error retry.
+- Authentication failures (401/403) stop the stream.
+- Local `.env` configuration and `python main.py --check-data`.
+- Mocked provider tests.
+- `tzdata>=2024.1` dependency for Windows IANA timezone support.
+
+**User's local validation on 2026-12-02:**
+- `python -m pip install -e ".[dev]"` — successful; installed `tzdata 2026.6`.
+- `ruff check .` — passed.
+- `pytest -q` — **20 passed in 0.56s**.
+- `python main.py --check-data` — successful.
+- Output confirmed NIFTY expiry `2026-12-08`, spot LTP `25568.75`, 41 strike rows, and successful authentication/option-chain read.
+- No strategy was started and no broker order was sent.
+
+**GitHub Actions:** latest known workflow run for adapter/timezone dependency commit succeeded; Ruff and pytest steps completed successfully. Re-check latest branch CI after documentation commits and before merging PR #2.
+
+### Important scope of the live-data test
+The successful command proves that the user's token authenticated and one REST option-chain snapshot was retrieved. It does **not** yet prove:
+- Continuous live streaming is operational.
+- The option-chain fields are all correctly normalized for strategy use.
+- Source/exchange timestamps are present.
+- WebSocket streaming is integrated.
+- Quote/option-chain/candle timestamps are aligned.
+- Instrument IDs, lot sizes and all contract mappings have been independently validated.
+- The feed has stale/out-of-order protection.
+
+Do not describe the current adapter as a fully validated real-time trading feed. It is a verified REST snapshot connection.
+
+## 4. Current architecture and code map
+
+- `main.py`: safe startup and one-shot `--check-data`, `--check-fno`, `--check-stream`, and `--check-fno-stream` diagnostics.
+- `src/nifty_engine/config.py`: paper-only configuration.
+- `src/nifty_engine/models.py`: market events, signals, fills and candle models.
+- `src/nifty_engine/strategy.py`: strategy contract and worker.
+- `src/nifty_engine/engine.py`: independent queues and deep-copy fan-out.
+- `src/nifty_engine/risk.py`: central entry risk gate.
+- `src/nifty_engine/execution.py`: paper-only fill simulation.
+- `src/nifty_engine/storage.py`: SQLite audit persistence.
+- `src/nifty_engine/market_data.py`: provider contract.
+- `src/nifty_engine/indstocks.py`: read-only INDstocks REST client.
+- `tests/`: unit and mocked API tests.
+- `.env.example`: sample settings; real `.env` is local-only and ignored by Git.
+- `docs/strategies/`: one independent handoff per strategy.
+
+The REST adapter currently polls the option chain; configured minimum polling interval is 1 second (default 2 seconds). Expiry discovery is cached for five minutes. Provider documentation indicates rate limits; do not increase request frequency without checking current limits.
+
+The option-chain response does not document a source/exchange timestamp. The adapter records client receive time separately and sets `source_timestamp` to null. Never relabel local receive time as an exchange timestamp.
+
+The configured underlying scrip code currently defaults to `40000001`; this must be verified against the live instrument master before relying on it for strategy selection. Do not assume it is correct solely because the option-chain request returned data.
+
+## 5. Five strategy handoffs
+
+Read the full specifications and open questions in:
+1. [Strategy 01 — VWAP + EMA + MACD](docs/strategies/STRATEGY_01_VWAP_EMA_MACD.md)
+2. [Strategy 02 — Pure Price Action](docs/strategies/STRATEGY_02_PURE_PRICE_ACTION.md)
+3. [Strategy 03 — CPR + Camarilla](docs/strategies/STRATEGY_03_CPR_CAMARILLA.md)
+4. [Strategy 04 — Option Selling + Hedging](docs/strategies/STRATEGY_04_OPTION_SELLING_HEDGING.md)
+5. [Strategy 05 — OTM Gamma Blast + Late-Session](docs/strategies/STRATEGY_05_OTM_GAMMA_LATE_SESSION.md)
+
+### Cross-strategy contract filter
+- Strategies 01–03 and Strategy 04 directional short legs: ITM only; CE Delta > +0.65 and PE absolute Delta > 0.65.
+- Strategy 04 protective legs may be ATM/OTM when necessary to keep the complete structure defined-risk.
+- Strategy 05 is explicitly OTM and exempt from the global ITM/Delta filter.
+- Never infer Greeks. If the required Greek is missing, stale, or not timestamp-aligned, skip the candidate.
+
+### Strategy readiness
+The five strategy families and many high-level rules have been captured. Several parameters remain intentionally unresolved (entry/exit details, thresholds, stop multipliers, position sizing, session rules). The fact that a strategy is listed or described does not authorize inventing missing parameters or coding a guessed strategy. Finalize each rule with the user and/or documented backtest evidence before enabling it.
+
+## 6. Global market-data and paper-execution requirements
+
+- One shared read-only feed; no strategy can mutate the original or another worker's event.
+- Validate all required fields and normalize provider payloads before strategies consume them.
+- Retain raw provider payloads alongside normalized snapshots.
+- Use source timestamps where supplied; separately record local receive time.
+- Reject stale, duplicate, out-of-order, incomplete, crossed, or malformed quotes.
+- Align option-chain Greeks/OI snapshots with WebSocket quotes and candles. If alignment cannot be established, do not trade.
+- Build candles only from validated events; signal only on completed candles.
+- Simulated fills use bid/ask plus configurable slippage and fees. Candle close is not a fill.
+- Model partial fills, rejected paper orders, spread widening and liquidity constraints conservatively.
+- Persist signals including rejected candidates, snapshots, simulated orders/fills, position changes, adjustments, exits, reason codes and strategy version.
+- SQLite is the local authoritative ledger; append-only raw/event archive and CSV exports are planned.
+- Add crash/restart recovery and idempotent event handling before any extended paper run.
+- IST is the display/session timezone; preserve source timezone/timestamp metadata.
+
+## 7. Next execution plan — do this in order
+
+### Phase A — complete and validate market-data foundation (current work)
+1. Official INDstocks docs have confirmed the price WebSocket endpoint, Authorization header, LTP/quote subscription modes, SEGMENT:TOKEN format, and LTP envelope example. The implementation uses LTP mode only because the reviewed docs do not define the quote-mode response fields.
+2. Read-only LTP WebSocket client and a one-tick CLI check have been added. User verified one fresh NIFTY LTP tick locally on 2026-12-02; this confirms one index LTP event only, not continuous feed reliability.
+3. Verify live NIFTY index token using `source=index`; official instrument master lists NIFTY 50 with security ID 40000001. The WebSocket form uses the NIDX prefix; do not assume example token NIDX:26000 is NIFTY.
+4. Use `python main.py --check-fno` to retrieve `source=fno`, validate NIFTY OPTIDX contracts for the next expiry, and display nearest CE/PE contract metadata and derived NFO WebSocket tokens. User must run this locally; do not infer or hard-code contract IDs.
+5. Capture representative, sanitized option-chain, instrument-master, historical-candle and WebSocket messages. Never record access tokens or account secrets.
+6. Normalize quotes/chain/candles into explicit typed models with provider/source, instrument identity, provider timestamp (nullable), receive timestamp, expiry and sequence/event identity.
+7. Align option-chain Greeks/OI snapshots with WebSocket LTP and candles. Timestamp meaning is not assumed to be exchange trade time.
+8. Add mocked tests for message parsing, missing fields, duplicate/out-of-order events, disconnect/reconnect, stale data, malformed messages and timestamp misalignment.
+9. Run read-only index and F&O option observation sessions; confirm the feed recovers safely from interruptions. The `--check-fno-stream` diagnostic must receive one fresh tick for both a nearest common-strike CE/PE pair before reporting success. Do not start strategy workers yet.
+
+### Phase B — reliable persistence and lifecycle
+9. Persist raw snapshots and normalized market events to append-only storage.
+10. Extend SQLite schema for strategy versions, signal decisions/rejections, paper orders, fills, positions, leg-level positions, adjustments, exits, costs and daily summaries.
+11. Implement a complete position state machine (open, partially filled, open, adjustment pending, closed/rejected) and restart recovery.
+12. Implement independent strategy ledgers and daily trade counters, plus central aggregate risk rejection without mutating strategy signals.
+13. Add realistic spread, slippage, fees, partial fill and no-liquidity simulation tests.
+
+### Phase C — strategy specification freeze
+14. Review each of the five strategy handoff files with the user and close every required open decision.
+15. Create versioned, deterministic strategy configuration. No hidden constants.
+16. Separate Strategy 05 Module A and Module B state and counters; finalize their shared daily risk cap.
+17. Confirm strategy-level risk budgets, sizing, trading windows, expiry-day schedule, forced exits and max trades/day.
+
+### Phase D — strategy implementation and testing
+18. Implement one strategy at a time behind disabled-by-default configuration.
+19. Unit-test signal state machines and indicator/level calculations against fixed fixtures.
+20. Run historical replay/backtests with no look-ahead and conservative quote-based fills.
+21. Report in-sample and out-of-sample results, drawdown, expectancy, average win/loss, costs, trade count, missed/rejected signals and performance by regime.
+22. Only after individual tests, run all five concurrently and verify queue isolation, risk isolation, CPU/network load and no cross-strategy interference.
+
+### Phase E — three-month paper observation and review
+23. Start all approved modules in PAPER mode only, with every strategy independently switchable.
+24. Collect at least three months of market data and paper trade logs; never silently fill gaps in data.
+25. Produce per-strategy and portfolio reports, including net P&L after costs, drawdown, expectancy, win rate, profit factor, risk-limit breaches, slippage, missed signals, and regime/expiry breakdown.
+26. Review evidence and user approval before any project direction changes. This project remains paper-only unless the user explicitly changes the requirement; do not add live broker APIs.
+
+## 8. Decisions, constraints and unresolved questions
+
+- **WebSocket:** official INDstocks docs confirm price-feed endpoint `wss://ws-prices.indstocks.com/api/v1/ws/prices`, Authorization header, subscribe action, LTP/quote modes and LTP response envelope. Local live connection still requires validation. Quote-mode response shape was not specified in the reviewed page; do not guess it.
+- **Underlying scrip:** default `40000001` must be checked against instrument master.
+- **Source timestamps:** REST option-chain docs do not provide a source timestamp; local receive time is not equivalent. WebSocket LTP has a provider envelope timestamp in epoch milliseconds, but the reviewed documentation does not define it as exchange trade time.
+- **Historical data:** API wrapper exists, but actual history retrieval and normalization need account-level verification.
+- **Option-chain fields:** verify actual live response fields for CE/PE bid/ask/LTP, volume, OI, change in OI, IV, Delta, Gamma, Theta, Vega, and any timestamp/sequence. Missing values must remain missing.
+- **Exchange calendar:** verify NIFTY expiry schedule, holiday shifts, special sessions and any CAS timing claims using official exchange circulars.
+- **Strategy open items:** see each strategy handoff. Do not code assumptions as if approved.
+- **Strategy 04 adjustment flow:** second confirmation was recorded as a preference; reconfirm before implementation.
+- **Strategy 05 combined risk:** INR 2,000 possible if both modules each risk INR 1,000; shared daily cap is not approved yet.
+
+## 9. Continuation instructions for a new chat
+
+Paste this message in the new chat:
+
+> Continue the project in GitHub repo `Sabari2811/Multi-strategy-trading`. First read `PROJECT_HANDOFF.md`, then all five files under `docs/strategies/`. Do not copy code from any other repository. Preserve the paper-only safety boundary: no broker order APIs ever. The user's local Windows clone is `D:\Projects\Multi-strategy-trading`, using its local `.venv`. The INDstocks REST snapshot connection was tested successfully on 2026-12-02: Ruff passed, 20 tests passed, and `python main.py --check-data` returned NIFTY expiry 2026-12-08, spot 25568.75 and 41 strike rows. This proves one REST option-chain read only, not a production live feed. Inspect current GitHub branch/PR/CI state before editing. Update the handoff and decision log whenever progress or decisions change. Continue Phase A: verify official INDstocks WebSocket docs, verify instrument IDs and payload schemas, implement timestamp/freshness/reconnect protection, test, commit, and update handoff. Never ask for or expose the user's API token.
+
+## 10. Change log
+
+### 2026-12-02 — Verified NIFTY index WebSocket tick and F&O diagnostic
+- User pulled through handoff commit cc67f80; editable install succeeded, Ruff passed and 31 tests passed in 0.87s.
+- User first ran the older local parser before pulling and reproduced the old double-encoded-frame timeout. After pulling the fix, python main.py --check-stream succeeded: one fresh NIFTY LTP 25574.45 for NIDX:40000001, provider timestamp 1796193819882 ms, local receive time 2026-12-02T06:43:39.904165+00:00 UTC. This is a single-tick validation, not continuous-feed certification.
+- GitHub Actions for handoff commit cc67f80 completed successfully. PR #2 is open as a draft and targets main.
+- Added strict NIFTY F&O contract-master filtering/validation and the read-only CLI diagnostic python main.py --check-fno. It checks the next expiry, filters NSE OPTIDX NIFTY rows, validates contract ID/symbol/strike/CE-PE/lot/tick fields and displays up to three nearest strikes with their derived NFO WebSocket tokens. No order or strategy code is involved.
+- Added three mocked tests for filtering, invalid metadata and empty selection.
+- Implementation commits: 9df5791 (contract validation), 4a6cca7 (CLI diagnostic), a71f8f6 (tests).
+- Next local validation: pull the branch, run Ruff and pytest, then python main.py --check-fno during market hours. Share the output, especially the lot size(s), expiry, sample CE/PE rows and NFO tokens. The output contains no API token; do not share your local .env file.
+- Do not merge PR #2 or start strategies until the actual F&O master output and option-contract WebSocket behavior have been checked.
+
+### 2026-12-02 — WebSocket double-encoded frame diagnosis and parser fix
+- User pulled diagnostic commit `857dd2e`; local editable install succeeded.
+- Local validation after the diagnostic patch: Ruff passed; **29 tests passed in 0.71s**.
+- `python main.py --check-stream` received repeated frames whose text content is a JSON-encoded string containing the documented LTP object. The inner payload was `mode=ltp`, `instrument=40000001`, epoch-ms `timestamp`, and `data.ltp` (sample LTP 25552.7). This confirms the socket is delivering NIFTY LTP-shaped frames, but the parser rejected them before validating timestamps or emitting events.
+- Updated `decode_ltp_message` to decode exactly one additional JSON layer when the outer JSON value is a string, then require the result to be an object. Arbitrary recursive unwrapping remains disallowed.
+- Added tests for the observed double-encoded format and for rejecting a JSON string that does not contain a valid object.
+- Parser fix commit: `a27b5ec1a9de7024d315a997045ce13f51c64342`; test commit: `b369e37a49c160d084c0cf22985349dd39aa7aad`.
+- **Next local validation:** pull the branch, run Ruff and pytest, then run `python main.py --check-stream` during NSE market hours. A successful one-tick result will verify parsing/freshness for the index LTP path only; it does not validate F&O contracts, quote fields, Greeks, or the full strategy feed.
+- Do not start strategies or merge PR #2 yet. Continue to verify F&O instrument mappings and payloads after the index stream succeeds.
+
+
+### 2026-12-02
+- User confirmed local Windows dependency install now succeeds after adding `tzdata`.
+- Local lint passed and all 20 tests passed.
+- Live INDstocks REST authentication and one NIFTY option-chain snapshot succeeded (expiry 2026-12-08, spot 25568.75, 41 strike rows).
+- Latest known CI for the timezone dependency change passed.
+- PR #1 confirmed merged; PR #2 remains a draft and needs base-branch review/retargeting.
+- Created five separate strategy handoff documents under `docs/strategies/` and a project decision/progress log.
+- Reviewed official INDstocks WebSocket and instrument-master docs. Added a read-only LTP WebSocket client, token-format helper and `--check-stream` one-tick command; local WebSocket validation remains pending.
+- Next focus is local WebSocket handshake/tick validation, NIFTY F&O instrument mapping, normalized schema and feed freshness safeguards. No strategy code should be enabled before those are complete.
+
+### 2026-12-02 — INDstocks F&O master schema verified; parser correction
+- User successfully retrieved the live source=fno CSV locally: 89,671 rows and 23 documented columns.
+- The user's NIFTY-containing diagnostic showed 11,191 rows across NIFTY-family underlyings: 11,176 OPTIDX rows and 15 FUTIDX rows. For these rows, EXCH=NSE, SEGMENT=D, SYMBOL_NAME is blank, and OPTION_TYPE is CE/PE for options.
+- Actual NIFTY option rows populate UNDERLYING_SCRIP_NAME=NIFTY; the expiry master returns ISO YYYY-MM-DD, while CSV EXPIRY_DATE is MM/DD/YYYY HH:MM (e.g. 12/08/2026 14:00). This explains the previous false empty result: the filter depended on blank SYMBOL_NAME and compared incompatible expiry formats.
+- Corrected the contract filter to use UNDERLYING_SCRIP_NAME with SYMBOL_NAME as a compatibility fallback, normalize supported expiry formats, and retain strict NSE + OPTIDX + exact underlying + exact expiry + required contract metadata checks. SEGMENT=D is accepted because it is the observed derivatives segment; no segment assumption is used.
+- Added a regression fixture matching the actual INDstocks CSV shape, including exclusion of BANKNIFTY and NIFTY futures.
+- Local verification still required after pulling this commit: Ruff, pytest, then python main.py --check-fno. The diagnostic script under local scripts/ is temporary and is not required by the application.
+- This is an instrument-master mapping milestone only. It does not verify F&O WebSocket subscriptions or quote/Greeks freshness and does not start strategies or place orders.
+
+### 2026-12-02 — F&O LTP WebSocket diagnostic added
+- Official INDstocks documentation confirms price-feed subscriptions use `action=subscribe`, `mode=ltp`, `instruments=["NFO:SECURITY_ID"]`, the Authorization handshake header, and an LTP envelope with `instrument`, epoch-millisecond `timestamp`, and `data.ltp`. Quote-mode response fields remain intentionally unused.
+- Added a deterministic selector for the nearest strike that has both CE and PE rows in the validated NIFTY expiry master. It does not select a trade or infer Greeks.
+- Added `python main.py --check-fno-stream`, which subscribes to only that verified CE/PE pair and succeeds only after a fresh LTP event is received for both tokens within the configured timeout. Missing tokens are reported explicitly. This is a diagnostic only; it starts no strategy worker and sends no broker order.
+- Added unit coverage for nearest common-strike selection and invalid/missing pairs. Live F&O WebSocket validation remains pending until the user runs the diagnostic during market hours.
+- Local cleanup: the temporary `scripts/inspect_fno_master.py` helper was removed after its schema investigation; `*.egg-info/` was added to the user's local `.gitignore` and is not yet committed to the branch.
+
+
+### 2026-12-02 — NIFTY F&O option WebSocket ticks verified twice
+- User pulled the F&O LTP WebSocket diagnostic and confirmed local validation: `ruff check .` passed; `pytest -q` reported **38 passed in 1.19s**; `python main.py --help` showed the new diagnostic options.
+- First live run of `python main.py --check-fno-stream --fno-stream-timeout 45` succeeded for expiry 2026-12-08, underlying 25601.60, strike 25600: CE `NFO:42745` LTP 224.50 and PE `NFO:42746` LTP 174.80; both carried provider timestamp 1796201324280 ms.
+- Second independent run also succeeded: underlying 25601.35, same verified CE/PE tokens and strike; CE LTP 226.40 and PE LTP 172.95; both carried provider timestamp 1796201341868 ms.
+- This confirms two successful option-token subscriptions and one fresh LTP event for each side per diagnostic run. It is not yet a continuous-stream/reconnect soak test, nor does it validate quote depth, Greeks, option-chain/WebSocket timestamp alignment, or strategy readiness.
+- Paper-only/read-only boundary unchanged: no strategy workers or broker orders were started.
+- Next: implement a bounded multi-tick observation/reconnect diagnostic, then validate timestamp alignment and normalized market-data handling before strategy workers are considered.
+
+
+## 10. Latest continuation update — 2026-12-02 (Strategy 01 + shared persistence)
+
+### Strategy 01 decisions now approved
+- NIFTY spot 5-minute candles: session VWAP, EMA(9), EMA(21), MACD(12,26,9).
+- Selected option premium 5-minute candles: ATR(14).
+- Bullish: EMA(9) crosses above EMA(21), then MACD line crosses above its signal line within the next 3 completed spot candles.
+- Bearish: EMA(9) crosses below EMA(21), then MACD line crosses below its signal line within the next 3 completed spot candles.
+- No MACD confirmation by the third completed candle expires the setup.
+- Evaluate after the confirmation candle closes; paper entry must use the next eligible validated option quote.
+- Still unresolved: VWAP's actual entry/filter rule; EMA/MACD reset and repeated-cross semantics; ATR multiplier; strike/expiry selection; Greeks timestamp alignment; sizing; max trades/day; trading window; cooldown; EOD exit. Do not guess.
+
+### Shared data persistence foundation added (locally validated)
+- SQLite now includes `market_events` with event ID idempotency, instrument/provider/feed, event timestamp, optional source timestamp, source timestamp semantics, local receive timestamp and serialized normalized payload.
+- Missing source timestamp remains NULL. INDstocks provider envelope timestamp is stored with its stated limited semantics; it is not relabelled as exchange trade time.
+- SQLite now includes idempotent completed-candle storage keyed by instrument/timeframe/timestamp and a chronological candle read method.
+- `PersistingMarketDataProvider` wraps one underlying provider, persists each event before publishing it, and suppresses duplicate event IDs. This is a reusable persist-before-fan-out layer, not yet wired into the terminal runtime or the five strategy workers.
+- It does not construct candles from LTP ticks. Historical candle normalization and validated candle completion are separate pending tasks.
+- New tests cover event idempotency, timestamp provenance, NULL source timestamps, candle persistence/order, and persist-before-publish behavior.
+- Local validation on 2026-12-02: `ruff check tests/test_market_data.py --fix` corrected one import-order issue; subsequent `ruff check .` passed and `pytest -q` reported **44 passed in 1.64s**. No GitHub Actions run was observed for the latest test commit; do not report CI success.
+
+### Latest repository status
+- PR #2 remains open and draft, targeting `main`; no merge performed.
+- Two independent local F&O WebSocket diagnostics previously succeeded for one fresh CE and one fresh PE LTP event per run. This is not a continuous-feed soak test or quote/Greeks validation.
+- User-local uncommitted `.gitignore` change adding `*.egg-info/` is outside GitHub and must be preserved. Do not reset, stash, or overwrite it.
+- Do not start Strategy 01 or any other strategy worker until the common ingestion, timestamp alignment, quote validation and paper execution prerequisites are complete.
+
+
+### 2026-12-02 — Shared market persistence local validation
+- User's final local checks: Ruff passed; pytest reported **44 passed in 1.64s**.
+- Ruff changed only import ordering in `tests/test_market_data.py`.
+- Local working tree contains the user's existing `.gitignore` change and the Ruff-fixed test file. The `.gitignore` change must remain untouched; neither local change is included in this documentation commit.
+- Validation covers the persistence primitives and unit tests only. Runtime wiring, continuous-feed reliability, candle construction/normalization, quote validation and strategy readiness remain pending.

@@ -1,6 +1,8 @@
 from datetime import UTC, datetime
 
-from nifty_engine.models import PaperFill, Side, SignalAction, StrategySignal
+import pytest
+
+from nifty_engine.models import Candle, MarketEvent, PaperFill, Side, SignalAction, StrategySignal
 from nifty_engine.storage import SQLiteAuditStore
 
 
@@ -41,3 +43,88 @@ def test_store_rejects_non_simulated_fill(tmp_path):
         raise AssertionError("non-simulated fill should be rejected")
     finally:
         store.close()
+
+
+
+def test_market_events_are_idempotent_and_keep_timestamp_provenance(tmp_path):
+    store = SQLiteAuditStore(tmp_path / "market.sqlite3")
+    event = MarketEvent(
+        event_id="evt-1",
+        timestamp=datetime(2026, 12, 2, 4, 0, tzinfo=UTC),
+        instrument="NFO:42745",
+        payload={
+            "provider": "INDstocks",
+            "feed": "websocket",
+            "mode": "ltp",
+            "ltp": 224.5,
+            "provider_timestamp_ms": 1_796_201_324_280,
+            "received_at": "2026-12-02T04:00:00.100000+00:00",
+            "source_timestamp_semantics": "provider WebSocket envelope timestamp; not asserted to be exchange trade time",
+        },
+    )
+
+    assert store.record_market_event(event) is True
+    assert store.record_market_event(event) is False
+    row = store._connection.execute(
+        """SELECT source_timestamp, source_timestamp_semantics, received_at,
+        provider, feed, instrument FROM market_events WHERE event_id = ?""",
+        ("evt-1",),
+    ).fetchone()
+    assert row is not None
+    assert row[0] is not None
+    assert "not asserted to be exchange trade time" in row[1]
+    assert row[2] == "2026-12-02T04:00:00.100000+00:00"
+    assert row[3:6] == ("INDstocks", "websocket", "NFO:42745")
+    store.close()
+
+
+def test_market_event_without_source_timestamp_stays_null(tmp_path):
+    store = SQLiteAuditStore(tmp_path / "market.sqlite3")
+    event = MarketEvent(
+        event_id="evt-rest",
+        timestamp=datetime(2026, 12, 2, 4, 0, tzinfo=UTC),
+        instrument="NIFTY",
+        payload={
+            "provider": "INDstocks",
+            "feed": "rest_option_chain",
+            "source_timestamp": None,
+            "received_at": "2026-12-02T09:30:00+05:30",
+        },
+    )
+
+    assert store.record_market_event(event) is True
+    row = store._connection.execute(
+        "SELECT source_timestamp, received_at FROM market_events WHERE event_id = ?",
+        ("evt-rest",),
+    ).fetchone()
+    assert row == (None, "2026-12-02T09:30:00+05:30")
+    store.close()
+
+
+def test_candles_are_idempotent_and_load_in_chronological_order(tmp_path):
+    store = SQLiteAuditStore(tmp_path / "market.sqlite3")
+    first = Candle(
+        instrument="NIFTY", timeframe="5m",
+        timestamp=datetime(2026, 12, 2, 3, 45, tzinfo=UTC),
+        open=100, high=105, low=99, close=104, volume=1000,
+    )
+    second = Candle(
+        instrument="NIFTY", timeframe="5m",
+        timestamp=datetime(2026, 12, 2, 3, 50, tzinfo=UTC),
+        open=104, high=108, low=103, close=107, volume=1200,
+    )
+
+    assert store.record_candle(first) is True
+    assert store.record_candle(first) is False
+    assert store.record_candle(second) is True
+    loaded = store.load_candles("NIFTY", "5m")
+    assert loaded == [first, second]
+    assert store.load_candles("NIFTY", "5m", limit=1) == [second]
+    store.close()
+
+
+def test_candle_load_limit_is_validated(tmp_path):
+    store = SQLiteAuditStore(tmp_path / "market.sqlite3")
+    with pytest.raises(ValueError, match="limit"):
+        store.load_candles("NIFTY", "5m", limit=0)
+    store.close()

@@ -1,11 +1,12 @@
-"""Local SQLite audit store for signals, raw snapshots and simulated fills."""
+"""Local SQLite store for market data and paper-trading audit records."""
 
 import json
 import sqlite3
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from nifty_engine.models import PaperFill, StrategySignal
+from nifty_engine.models import Candle, MarketEvent, PaperFill, StrategySignal
 
 
 class SQLiteAuditStore:
@@ -51,6 +52,32 @@ class SQLiteAuditStore:
                 fill_price REAL NOT NULL,
                 simulated INTEGER NOT NULL CHECK(simulated = 1)
             );
+            CREATE TABLE IF NOT EXISTS market_events (
+                event_id TEXT PRIMARY KEY,
+                event_timestamp TEXT NOT NULL,
+                source_timestamp TEXT,
+                source_timestamp_semantics TEXT,
+                received_at TEXT,
+                provider TEXT NOT NULL,
+                feed TEXT NOT NULL,
+                instrument TEXT NOT NULL,
+                payload_json TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_market_events_instrument_time
+                ON market_events(instrument, event_timestamp);
+            CREATE TABLE IF NOT EXISTS candles (
+                instrument TEXT NOT NULL,
+                timeframe TEXT NOT NULL,
+                timestamp TEXT NOT NULL,
+                open REAL NOT NULL,
+                high REAL NOT NULL,
+                low REAL NOT NULL,
+                close REAL NOT NULL,
+                volume REAL NOT NULL,
+                PRIMARY KEY (instrument, timeframe, timestamp)
+            );
+            CREATE INDEX IF NOT EXISTS idx_candles_time
+                ON candles(timeframe, timestamp);
             """
         )
         self._connection.commit()
@@ -107,6 +134,85 @@ class SQLiteAuditStore:
             ),
         )
         self._connection.commit()
+
+    def record_market_event(self, event: MarketEvent) -> bool:
+        """Persist one normalized event once, retaining timestamp provenance.
+
+        The payload is the adapter's sanitized event payload, not a claim to be
+        the byte-for-byte provider frame. Source and receive timestamps remain
+        separate; missing source timestamps are stored as NULL.
+        """
+        if event.timestamp.tzinfo is None or event.timestamp.utcoffset() is None:
+            raise ValueError("market event timestamp must be timezone-aware")
+        payload = event.payload
+        source_timestamp = payload.get("source_timestamp")
+        source_semantics = payload.get("source_timestamp_semantics")
+        provider_timestamp_ms = payload.get("provider_timestamp_ms")
+        if source_timestamp is None and isinstance(provider_timestamp_ms, (int, float)):
+            source_timestamp = datetime.fromtimestamp(
+                provider_timestamp_ms / 1000, tz=UTC
+            ).isoformat()
+            source_semantics = source_semantics or "provider envelope timestamp; semantics not asserted"
+        received_at = payload.get("received_at")
+        cursor = self._connection.execute(
+            """INSERT OR IGNORE INTO market_events
+            (event_id, event_timestamp, source_timestamp, source_timestamp_semantics,
+             received_at, provider, feed, instrument, payload_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                event.event_id,
+                event.timestamp.astimezone(UTC).isoformat(),
+                str(source_timestamp) if source_timestamp is not None else None,
+                str(source_semantics) if source_semantics is not None else None,
+                str(received_at) if received_at is not None else None,
+                str(payload.get("provider") or "unknown"),
+                str(payload.get("feed") or "unknown"),
+                event.instrument,
+                json.dumps(payload, default=str, sort_keys=True),
+            ),
+        )
+        self._connection.commit()
+        return cursor.rowcount == 1
+
+    def record_candle(self, candle: Candle) -> bool:
+        """Persist a completed candle idempotently; existing keys are never overwritten."""
+        if candle.timestamp.tzinfo is None or candle.timestamp.utcoffset() is None:
+            raise ValueError("candle timestamp must be timezone-aware")
+        cursor = self._connection.execute(
+            """INSERT OR IGNORE INTO candles
+            (instrument, timeframe, timestamp, open, high, low, close, volume)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                candle.instrument, candle.timeframe, candle.timestamp.astimezone(UTC).isoformat(),
+                candle.open, candle.high, candle.low, candle.close, candle.volume,
+            ),
+        )
+        self._connection.commit()
+        return cursor.rowcount == 1
+
+    def load_candles(
+        self, instrument: str, timeframe: str, *, limit: int = 500
+    ) -> list[Candle]:
+        """Load the most recent candles in chronological order."""
+        if not instrument.strip() or not timeframe.strip():
+            raise ValueError("instrument and timeframe are required")
+        if limit < 1 or limit > 100_000:
+            raise ValueError("limit must be between 1 and 100000")
+        rows = self._connection.execute(
+            """SELECT instrument, timeframe, timestamp, open, high, low, close, volume
+            FROM candles WHERE instrument = ? AND timeframe = ?
+            ORDER BY timestamp DESC LIMIT ?""",
+            (instrument, timeframe, limit),
+        ).fetchall()
+        return [
+            Candle(
+                instrument=row[0], timeframe=row[1],
+                timestamp=datetime.fromisoformat(row[2]),
+                open=row[3], high=row[4], low=row[5],
+                close=row[6], volume=row[7],
+            )
+            for row in reversed(rows)
+        ]
 
     def close(self) -> None:
         self._connection.close()
