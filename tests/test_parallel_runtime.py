@@ -35,3 +35,52 @@ def test_concurrent_workers_each_receive_every_event():
         assert a.events is not b.events
 
     asyncio.run(scenario())
+
+
+class PayloadEditor(Strategy):
+    def __init__(self, strategy_id, edit):
+        self.strategy_id = strategy_id
+        self.edit = edit
+        self.seen = []
+
+    def on_market_event(self, event):
+        if self.edit:
+            event.payload["nested"]["value"] = "changed"
+        self.seen.append(event.payload["nested"]["value"])
+        return None
+
+
+def test_each_worker_gets_a_private_deep_copy_during_parallel_publish():
+    async def scenario():
+        editor = PayloadEditor("EDITOR", True)
+        observer = PayloadEditor("OBSERVER", False)
+        engine = ParallelStrategyEngine([StrategyWorker(editor), StrategyWorker(observer)])
+        task = asyncio.create_task(engine.run())
+        event = MarketEvent(
+            "e2", datetime.now(UTC), "NIFTY", {"nested": {"value": "original"}}
+        )
+        await engine.publish(event)
+        await engine.wait_until_idle()
+        await engine.stop()
+        await task
+
+        assert editor.seen == ["changed"]
+        assert observer.seen == ["original"]
+        assert event.payload["nested"]["value"] == "original"
+
+    asyncio.run(scenario())
+
+
+def test_replay_helper_also_isolates_worker_payloads():
+    editor = PayloadEditor("EDITOR", True)
+    observer = PayloadEditor("OBSERVER", False)
+    engine = ParallelStrategyEngine([StrategyWorker(editor), StrategyWorker(observer)])
+    event = MarketEvent(
+        "e3", datetime.now(UTC), "NIFTY", {"nested": {"value": "original"}}
+    )
+
+    asyncio.run(engine.process_once(event))
+
+    assert editor.seen == ["changed"]
+    assert observer.seen == ["original"]
+    assert event.payload["nested"]["value"] == "original"
