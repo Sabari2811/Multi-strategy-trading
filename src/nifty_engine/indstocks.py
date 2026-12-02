@@ -10,7 +10,7 @@ import logging
 import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Self
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -70,7 +70,7 @@ class IndstocksMarketDataProvider(MarketDataProvider):
         )
         self._owns_client = client is None
 
-    async def __aenter__(self) -> "IndstocksMarketDataProvider":
+    async def __aenter__(self) -> Self:
         return self
 
     async def __aexit__(self, *_: object) -> None:
