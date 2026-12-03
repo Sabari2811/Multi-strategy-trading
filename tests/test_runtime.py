@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from nifty_engine.engine import ParallelStrategyEngine
+from nifty_engine.engine import ParallelStrategyEngine, StrategyWorkerError
 from nifty_engine.market_data import MarketDataProvider
 from nifty_engine.models import MarketEvent
 from nifty_engine.runtime import run_paper_market_data, run_paper_runtime
@@ -201,7 +201,7 @@ async def test_paper_runtime_stops_ingestion_when_a_worker_fails(tmp_path):
     provider = TrackedProvider([make_event("e1"), make_event("e2")])
     engine = ParallelStrategyEngine([StrategyWorker(FailingStrategy("S1"))])
 
-    with pytest.raises(ValueError, match="strategy worker failed"):
+    with pytest.raises(StrategyWorkerError, match="worker failure"):
         await run_paper_runtime(provider, store, engine)
 
     assert provider.closed
