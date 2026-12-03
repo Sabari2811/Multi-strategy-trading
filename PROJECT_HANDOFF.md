@@ -31,7 +31,7 @@ Repository: `Sabari2811/Multi-strategy-trading`
 - PR #2 — INDstocks read-only adapter and data diagnostics: **merged** into `main`; merge commit `2bd93c8`.
 - PR #3 — persisted market runtime integration: **merged** into `main`; merge commit `9d41d9c`.
 - Current active development branch: `feature/runtime-lifecycle-backpressure`.
-- The feature branch was pushed to `origin` on 2026-12-03 and is based on the PR #3 merge commit. The lifecycle implementation is being prepared on this branch; create a PR only after the latest CI is green and the diff is reviewed.
+- The feature branch was pushed to `origin` on 2026-12-03 and is based on the PR #3 merge commit. Draft PR #4 is open against `main`: https://github.com/Sabari2811/Multi-strategy-trading/pull/4. GitHub Actions run #180 passed Ruff and all 58 tests on head commit `3375b091928e4b830912aca91b80012752202217`. PR #4 remains draft and must not be merged without the user's review and approval.
 - The user's local clone is `D:\Projects\Multi-strategy-trading`.
 - The user has a repository-local `.venv`. Their active PowerShell prompt is `(.venv) PS D:\Projects\Multi-strategy-trading>`.
 - The user's local `.gitignore` modification adding `*.egg-info/` is intentionally uncommitted and must remain untouched. It is not part of the GitHub feature branch.
@@ -99,10 +99,11 @@ Do not describe the current adapter as a fully validated real-time trading feed.
 - `src/nifty_engine/models.py`: market events, signals, fills and candle models.
 - `src/nifty_engine/strategy.py`: strategy contract and worker.
 - `src/nifty_engine/engine.py`: independent bounded queues, atomic all-worker fan-out, backpressure, worker-failure propagation and graceful drain.
+- `src/nifty_engine/runtime.py`: persisted ingestion and coordinated worker lifecycle; `run_paper_runtime()` owns startup, cancellation cleanup and drain.
 - `src/nifty_engine/risk.py`: central entry risk gate.
 - `src/nifty_engine/execution.py`: paper-only fill simulation.
 - `src/nifty_engine/storage.py`: SQLite audit persistence.
-- `src/nifty_engine/market_data.py`: provider contract.
+- `src/nifty_engine/market_data.py`: provider contract, persist-before-publish wrapper and explicit underlying-stream closure.
 - `src/nifty_engine/indstocks.py`: read-only INDstocks REST client.
 - `tests/`: unit and mocked API tests.
 - `.env.example`: sample settings; real `.env` is local-only and ignored by Git.
@@ -203,7 +204,7 @@ The five strategy families and many high-level rules have been captured. Several
 
 Paste this message in the new chat:
 
-> Continue the project in GitHub repo `Sabari2811/Multi-strategy-trading`. Active branch: `feature/runtime-lifecycle-backpressure`. Read `PROJECT_HANDOFF.md`, all five strategy handoffs under `docs/strategies/`, and `docs/PROJECT_DECISION_LOG.md`. PR #1, PR #2 and PR #3 are merged into `main`; the current feature branch is based on merge commit `9d41d9c`. The user's local Windows clone is `D:\Projects\Multi-strategy-trading` with a local `.venv`; preserve their uncommitted `.gitignore` modification and never request or expose `.env`. Current work is shared runtime infrastructure only: atomic bounded fan-out, no-drop backpressure, worker-failure propagation, coordinated runtime shutdown, and stable WebSocket reconnect backoff. Strategy 01–05 are not implemented or enabled. No broker execution APIs may be added. Use GitHub Actions for automated Ruff/pytest validation where possible to reduce manual terminal work; do not claim success until the latest feature-branch run is complete and green. The next common-data milestone after runtime lifecycle is validated candle construction and timestamp-aligned derived features; historical candle backfill requires separate schema and consistency verification. Update this handoff and the decision log after each milestone.
+> Continue the project in GitHub repo `Sabari2811/Multi-strategy-trading`. Active branch: `feature/runtime-lifecycle-backpressure`. Read `PROJECT_HANDOFF.md`, all five strategy handoffs under `docs/strategies/`, and `docs/PROJECT_DECISION_LOG.md`. PR #1, PR #2 and PR #3 are merged into `main`; the current feature branch is based on merge commit `9d41d9c`. Draft PR #4 is open and GitHub Actions run #180 passed Ruff plus 58 tests on the current code head. The user's local Windows clone is `D:\Projects\Multi-strategy-trading` with a local `.venv`; preserve their uncommitted `.gitignore` modification and never request or expose `.env`. Current work is shared runtime infrastructure only: atomic bounded fan-out, no-drop backpressure, worker-failure propagation, coordinated runtime shutdown, and stable WebSocket reconnect backoff. Strategy 01–05 are not implemented or enabled. No broker execution APIs may be added. Use GitHub Actions for automated Ruff/pytest validation where possible to reduce manual terminal work; do not claim success until the latest feature-branch run is complete and green. The next common-data milestone after runtime lifecycle is validated candle construction and timestamp-aligned derived features; historical candle backfill requires separate schema and consistency verification. Update this handoff and the decision log after each milestone.
 
 ## 10. Change log
 
@@ -322,7 +323,7 @@ Paste this message in the new chat:
 - Each worker continues to receive its own deep copy. Queues remain bounded. The chosen saturation policy is upstream backpressure; no event is intentionally dropped to make room.
 - Worker exceptions are surfaced as `StrategyWorkerError`, wake publishers waiting for capacity, and stop further fan-out. `wait_until_idle` also fails promptly instead of hanging indefinitely after a worker failure.
 - `stop()` stops new publications and places sentinels only after capacity is available, allowing already accepted queue entries to drain.
-- Added `run_paper_runtime()` to own the worker and ingestion tasks. Finite providers drain and stop automatically. For a continuous provider, cancelling the task running this helper closes the provider stream, completes any in-flight persisted event fan-out, then drains and stops workers.
+- Added `run_paper_runtime()` to own the worker and ingestion tasks. Finite providers drain and stop automatically. For a continuous provider, cancelling the task running this helper closes the provider stream, completes any in-flight persisted event fan-out, then drains and stops workers. The persistence wrapper explicitly calls `aclose()` on its source iterator, and the runtime explicitly closes the wrapper iterator, so cancellation propagates through to the WebSocket context.
 - Existing `run_paper_market_data()` remains available for callers that explicitly manage worker lifecycle.
 - INDstocks reconnect backoff no longer resets immediately after every successful handshake. It resets only after a connection has remained open for the configured stable interval (default 30 seconds), preventing rapid open-close loops from repeatedly restarting at the minimum delay.
 
@@ -336,6 +337,13 @@ Paste this message in the new chat:
 
 ### Validation status and next steps
 - GitHub Actions run #158 for an intermediate commit failed at Ruff before pytest ran. Reported findings were the broad shutdown exception suppression and an import-style issue; these were corrected in later commits.
-- Do not treat the current feature branch as validated until the latest GitHub Actions run for its current HEAD completes with both Ruff and pytest passing.
+- GitHub Actions run #180 passed on code head `3375b091928e4b830912aca91b80012752202217`: Ruff passed and pytest reported **58 passed in 0.32s**. The run completed successfully for the current code and stream-close tests.
 - User has not yet pulled these changes locally. After CI passes, provide one concise pull/validation command; do not ask for repeated terminal file dumps.
 - Still pending after this runtime milestone: common candle construction from validated market events, historical-data backfill contract, completed-candle storage/quality rules, indicator calculation service, quote/Greeks timestamp alignment, and individual strategy specifications.
+
+### CI follow-up — 2026-12-03
+- CI initially exposed two real issues beyond lint: the runtime failure test's expected message did not match the public error, and provider async-generator cleanup was not guaranteed when the consumer task was cancelled.
+- Corrected the assertion and added explicit async-iterator closure in both `PersistingMarketDataProvider.stream()` and `run_paper_market_data()`. This ensures cancellation propagates to the underlying provider generator and its WebSocket context manager.
+- Added a provider-stream closure regression test and strengthened the shutdown test so `stop()` must wait when the queue is full.
+- Latest verified CI run #180: Ruff passed; **58 tests passed in 0.32s**. The code head validated by that run is `3375b091928e4b830912aca91b80012752202217`.
+- Draft PR #4 is open for user review. Do not merge automatically.
