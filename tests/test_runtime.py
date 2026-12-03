@@ -189,8 +189,10 @@ async def test_paper_runtime_stops_ingestion_when_a_worker_fails(tmp_path):
         def __init__(self, events):
             super().__init__(events)
             self.closed = False
+            self.started = asyncio.Event()
 
         async def stream(self):
+            self.started.set()
             try:
                 async for event in super().stream():
                     yield event
@@ -201,8 +203,10 @@ async def test_paper_runtime_stops_ingestion_when_a_worker_fails(tmp_path):
     provider = TrackedProvider([make_event("e1"), make_event("e2")])
     engine = ParallelStrategyEngine([StrategyWorker(FailingStrategy("S1"))])
 
+    runtime_task = asyncio.create_task(run_paper_runtime(provider, store, engine))
+    await provider.started.wait()
     with pytest.raises(StrategyWorkerError, match="worker failed"):
-        await run_paper_runtime(provider, store, engine)
+        await runtime_task
 
     assert provider.closed
     store.close()
