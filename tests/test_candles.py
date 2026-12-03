@@ -12,7 +12,7 @@ IST = ZoneInfo("Asia/Kolkata")
 def event(event_id, local_time, price, instrument="NIFTY"):
     return MarketEvent(
         event_id=event_id,
-        timestamp=datetime.fromisoformat(f"2026-12-03T{local_time}:00+05:30").astimezone(UTC),
+        timestamp=datetime.fromisoformat(f"2026-12-03T{local_time}+05:30").astimezone(UTC),
         instrument=instrument,
         payload={"mode": "ltp", "ltp": price},
     )
