@@ -4,12 +4,13 @@ import asyncio
 
 from nifty_engine.engine import ParallelStrategyEngine
 from nifty_engine.market_data import MarketDataProvider, PersistingMarketDataProvider
+from nifty_engine.models import MarketEvent
 from nifty_engine.storage import SQLiteAuditStore
 
 
 async def _publish_without_abandoning(
     engine: ParallelStrategyEngine,
-    event,
+    event: MarketEvent,
 ) -> None:
     """Finish an in-flight fan-out if ingestion is cancelled during backpressure."""
     publish_task = asyncio.create_task(engine.publish(event))
