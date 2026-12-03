@@ -85,7 +85,7 @@ async def test_publish_waits_for_slowest_queue_and_fans_out_atomically():
 @pytest.mark.asyncio
 async def test_stop_drains_events_already_accepted():
     recorder = CountingStrategy("S1")
-    engine = ParallelStrategyEngine([StrategyWorker(recorder)], queue_size=2)
+    engine = ParallelStrategyEngine([StrategyWorker(recorder)], queue_size=1)
     first_event_started = asyncio.Event()
     release_first = asyncio.Event()
 
@@ -99,8 +99,12 @@ async def test_stop_drains_events_already_accepted():
     await first_event_started.wait()
     await engine.publish(make_event("e2"))
 
-    await engine.stop()
+    stop_task = asyncio.create_task(engine.stop())
+    await asyncio.sleep(0)
+    assert not stop_task.done()
+
     release_first.set()
+    await stop_task
     await worker_task
 
     assert recorder.seen == ["e1", "e2"]
