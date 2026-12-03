@@ -144,6 +144,7 @@ class IndstocksPriceWebSocket(MarketDataProvider):
         max_age_seconds: float = 5.0,
         reconnect_initial_seconds: float = 1.0,
         reconnect_max_seconds: float = 30.0,
+        reconnect_stable_seconds: float = 30.0,
         connect_factory: Callable[..., Any] | None = None,
     ) -> None:
         if not access_token.strip():
@@ -157,6 +158,8 @@ class IndstocksPriceWebSocket(MarketDataProvider):
             raise ValueError("max_age_seconds must be positive")
         if reconnect_initial_seconds <= 0 or reconnect_max_seconds < reconnect_initial_seconds:
             raise ValueError("invalid reconnect backoff limits")
+        if reconnect_stable_seconds <= 0:
+            raise ValueError("reconnect_stable_seconds must be positive")
 
         self._token = access_token.strip()
         self.instruments = tokens
@@ -164,14 +167,21 @@ class IndstocksPriceWebSocket(MarketDataProvider):
         self.max_age_seconds = max_age_seconds
         self.reconnect_initial_seconds = reconnect_initial_seconds
         self.reconnect_max_seconds = reconnect_max_seconds
+        self.reconnect_stable_seconds = reconnect_stable_seconds
         self._connect = connect_factory or connect
         self._last_timestamp_by_token: dict[str, int] = {}
 
     async def stream(self) -> AsyncIterator[MarketEvent]:
-        """Yield validated LTP events; reconnect transient failures with bounded backoff."""
+        """Yield validated LTP events; reconnect transient failures with bounded backoff.
+
+        A brief connection is not considered healthy: the retry delay is reset only
+        after the socket has remained connected for reconnect_stable_seconds.
+        Cancellation propagates so the WebSocket context closes promptly.
+        """
         delay = self.reconnect_initial_seconds
         diagnostic_frames_logged = 0
         while True:
+            connection_started_at: float | None = None
             try:
                 async with self._connect(
                     self.url,
@@ -182,12 +192,12 @@ class IndstocksPriceWebSocket(MarketDataProvider):
                     close_timeout=5,
                     max_size=1_048_576,
                 ) as websocket:
+                    connection_started_at = time.monotonic()
                     await websocket.send(json.dumps({
                         "action": "subscribe",
                         "mode": "ltp",
                         "instruments": list(self.instruments),
                     }))
-                    delay = self.reconnect_initial_seconds
                     async for raw_message in websocket:
                         try:
                             event = decode_ltp_message(
@@ -198,12 +208,8 @@ class IndstocksPriceWebSocket(MarketDataProvider):
                             )
                         except IndstocksWebSocketError as exc:
                             if diagnostic_frames_logged < 3:
-                                if isinstance(raw_message, bytes):
-                                    preview = repr(raw_message[:300])
-                                    frame_type = "binary"
-                                else:
-                                    preview = repr(raw_message[:300])
-                                    frame_type = "text"
+                                preview = repr(raw_message[:300])
+                                frame_type = "binary" if isinstance(raw_message, bytes) else "text"
                                 LOGGER.warning(
                                     "Rejected INDstocks WebSocket frame (%s): %s; preview=%s",
                                     frame_type,
@@ -228,6 +234,12 @@ class IndstocksPriceWebSocket(MarketDataProvider):
                 LOGGER.warning("INDstocks WebSocket disconnected: %s", exc)
             except Exception:
                 LOGGER.exception("Unexpected INDstocks WebSocket failure")
+
+            if (
+                connection_started_at is not None
+                and time.monotonic() - connection_started_at >= self.reconnect_stable_seconds
+            ):
+                delay = self.reconnect_initial_seconds
 
             await asyncio.sleep(delay)
             delay = min(delay * 2, self.reconnect_max_seconds)

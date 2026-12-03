@@ -132,3 +132,29 @@ This log records user requirements, explicit decisions, implementation milestone
 - Added runtime tests for duplicate suppression, fan-out, fail-closed persistence and a bounded unique-event count.
 - This function does not instantiate or activate strategy workers. No live broker APIs or strategy rules were introduced.
 - Pending: run local Ruff/pytest; define continuous-run shutdown and queue/backpressure handling; build validated completed candles; validate quote/Greeks source and timestamp alignment. The provider interface is wired, but continuous live runtime operation is not yet validated.
+
+
+### 2026-12-03 — Shared runtime lifecycle and bounded fan-out implementation
+- User approved the no-drop backpressure policy: if any worker queue is full, upstream ingestion waits; no worker is allowed to silently miss an event because another queue is saturated.
+- Work is on `feature/runtime-lifecycle-backpressure`, created from `main` after PR #3 was merged. This milestone is common infrastructure for all five strategies. No Strategy 01–05 signal logic was added or enabled.
+- `ParallelStrategyEngine.publish` now checks all bounded worker queues before enqueueing and performs the actual fan-out without an await between capacity check and queue puts. A publisher lock serializes publishers and shutdown. Each worker still receives an independent deep copy.
+- Worker exceptions are normalized to `StrategyWorkerError`, wake publishers waiting for queue capacity, and cause fan-out to stop. `wait_until_idle` also monitors worker failure instead of potentially waiting forever on unfinished queue items.
+- `stop()` prevents new events and queues stop sentinels only after all worker queues have capacity, allowing previously accepted events to drain.
+- Added `run_paper_runtime` to own ingestion and worker tasks. Finite providers are drained and stopped automatically. Cancelling the task running this helper closes the provider stream, waits for an in-flight event fan-out to finish, then drains the worker queues. The lower-level `run_paper_market_data` API remains for callers that explicitly manage workers.
+- WebSocket reconnect backoff is retained across brief connections and reset only after a stable connection interval (default 30 seconds). Authentication failures still stop rather than retry indefinitely; cancellation still propagates.
+- Added tests for saturated-queue atomic fan-out, backpressure, graceful drain, worker failure propagation, runtime-owned lifecycle, cancellation cleanup, and stable-session reconnect backoff.
+- User asked to reduce repeated terminal work. The branch is being edited directly through GitHub and the existing GitHub Actions workflow is used for Ruff and pytest. User should only need a concise pull/validation step after CI is green, rather than repeated source dumps.
+- Validation caveat: GitHub Actions run #158 on intermediate commit `c56ada8` failed at Ruff before pytest. The logged findings (S110/BLE001 broad exception suppression and PLR0402 import style) were corrected in subsequent commits. No success claim is made until a workflow run for the latest branch HEAD completes successfully.
+- Still pending: validated candle construction from LTP events; historical candle backfill schema/consistency verification; completed-candle and missing-data policies; reusable indicator/market-context service; option quote/Greeks timestamp alignment; final strategy specifications and individual strategy implementations.
+- Paper-only boundary unchanged. No broker order APIs, live execution, or strategy activation was introduced.
+
+
+### 2026-12-03 — Runtime lifecycle CI verified
+- GitHub Actions run #180 completed successfully for code head `3375b091928e4b830912aca91b80012752202217`.
+- `ruff check .`: **All checks passed**.
+- `pytest -q`: **58 passed in 0.32s**.
+- CI uncovered and helped correct a provider-lifecycle issue: cancelling the ingestion task did not explicitly close the async iterator beneath the persist-before-publish wrapper. `PersistingMarketDataProvider.stream()` now explicitly closes its wrapped source iterator in `finally`; `run_paper_market_data()` explicitly closes the persistence wrapper iterator. This propagates cancellation to the underlying INDstocks WebSocket async generator/context and releases the connection.
+- Added a regression test proving the wrapped provider generator is closed when its consumer shuts down. The engine shutdown test now verifies stop waits for capacity when a bounded queue is full.
+- Draft PR #4 is open against `main`: https://github.com/Sabari2811/Multi-strategy-trading/pull/4. PR head code commit validated by run #180 is `3375b091928e4b830912aca91b80012752202217`. The PR is intentionally still a draft; user review and approval are required before merge.
+- The user does not need to repeatedly paste terminal output for this milestone. CI has validated the code; once the documentation-only follow-up commits also complete their CI run, the user only needs to pull the branch locally.
+- The common candle builder, historical backfill verification, indicator service, quote/Greeks alignment and individual strategy implementations remain future work. No strategy was activated and no live broker API was added.

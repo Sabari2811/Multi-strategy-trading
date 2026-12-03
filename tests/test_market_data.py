@@ -1,3 +1,4 @@
+import asyncio
 import sqlite3
 from datetime import UTC, datetime
 
@@ -17,11 +18,9 @@ class StubMarketDataProvider(MarketDataProvider):
             yield event
 
 
-@pytest.mark.asyncio
-async def test_persisting_provider_stores_before_publishing_and_suppresses_replays(tmp_path):
-    store = SQLiteAuditStore(tmp_path / "shared-market.sqlite3")
-    event = MarketEvent(
-        event_id="same-event",
+def make_event(event_id="same-event"):
+    return MarketEvent(
+        event_id=event_id,
         timestamp=datetime(2026, 12, 2, 4, 0, tzinfo=UTC),
         instrument="NIFTY",
         payload={
@@ -31,6 +30,12 @@ async def test_persisting_provider_stores_before_publishing_and_suppresses_repla
             "received_at": "2026-12-02T04:00:00+00:00",
         },
     )
+
+
+@pytest.mark.asyncio
+async def test_persisting_provider_stores_before_publishing_and_suppresses_replays(tmp_path):
+    store = SQLiteAuditStore(tmp_path / "shared-market.sqlite3")
+    event = make_event()
     provider = PersistingMarketDataProvider(
         StubMarketDataProvider([event, event]),
         store,
@@ -49,14 +54,37 @@ async def test_persisting_provider_stores_before_publishing_and_suppresses_repla
 @pytest.mark.asyncio
 async def test_persisting_provider_propagates_store_failure(tmp_path):
     store = SQLiteAuditStore(tmp_path / "shared-market.sqlite3")
-    event = MarketEvent(
-        event_id="bad-event",
-        timestamp=datetime(2026, 12, 2, 4, 0, tzinfo=UTC),
-        instrument="NIFTY",
-        payload={},
+    provider = PersistingMarketDataProvider(
+        StubMarketDataProvider([make_event("bad-event")]),
+        store,
     )
-    provider = PersistingMarketDataProvider(StubMarketDataProvider([event]), store)
     store.close()
 
     with pytest.raises(sqlite3.ProgrammingError):
         _ = [item async for item in provider.stream()]
+
+
+@pytest.mark.asyncio
+async def test_persisting_provider_closes_underlying_stream_on_consumer_shutdown(tmp_path):
+    class EndlessProvider(MarketDataProvider):
+        def __init__(self):
+            self.closed = False
+
+        async def stream(self):
+            try:
+                while True:
+                    yield make_event(f"event-{id(self)}")
+                    await asyncio.sleep(0)
+            finally:
+                self.closed = True
+
+    store = SQLiteAuditStore(tmp_path / "shared-market-close.sqlite3")
+    source = EndlessProvider()
+    provider = PersistingMarketDataProvider(source, store)
+    stream = provider.stream()
+
+    await anext(stream)
+    await stream.aclose()
+
+    assert source.closed
+    store.close()
