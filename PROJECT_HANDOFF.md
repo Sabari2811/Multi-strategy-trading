@@ -2,7 +2,7 @@
 
 **Last updated:** 2026-12-03  
 **Repository:** https://github.com/Sabari2811/Multi-strategy-trading  
-**Active development branch:** `feature/runtime-lifecycle-backpressure`  
+**Active development branch:** `feature/shared-candle-engine`  
 **Runtime:** Windows + VS Code + PowerShell, Python local virtual environment  
 **Mode:** PAPER ONLY — permanently no live broker execution
 
@@ -30,8 +30,9 @@ Repository: `Sabari2811/Multi-strategy-trading`
 - PR #1 — backend foundation: **merged** into `main`.
 - PR #2 — INDstocks read-only adapter and data diagnostics: **merged** into `main`; merge commit `2bd93c8`.
 - PR #3 — persisted market runtime integration: **merged** into `main`; merge commit `9d41d9c`.
-- Current active development branch: `feature/runtime-lifecycle-backpressure`.
-- The feature branch was pushed to `origin` on 2026-12-03 and is based on the PR #3 merge commit. Draft PR #4 is open against `main`: https://github.com/Sabari2811/Multi-strategy-trading/pull/4. GitHub Actions run #180 passed Ruff and all 58 tests on head commit `3375b091928e4b830912aca91b80012752202217`. PR #4 remains draft and must not be merged without the user's review and approval.
+- PR #4 — bounded runtime lifecycle and atomic fan-out: **merged** into `main`; merge commit `33721ac8a9138223ee06500be814b6b6fbc98039`.
+- Current active development branch: `feature/shared-candle-engine`, created from the merged `main` head.
+- The shared candle engine is being implemented on this branch. A PR will be opened for user review after code, tests and documentation are complete; do not merge automatically.
 - The user's local clone is `D:\Projects\Multi-strategy-trading`.
 - The user has a repository-local `.venv`. Their active PowerShell prompt is `(.venv) PS D:\Projects\Multi-strategy-trading>`.
 - The user's local `.gitignore` modification adding `*.egg-info/` is intentionally uncommitted and must remain untouched. It is not part of the GitHub feature branch.
@@ -99,7 +100,8 @@ Do not describe the current adapter as a fully validated real-time trading feed.
 - `src/nifty_engine/models.py`: market events, signals, fills and candle models.
 - `src/nifty_engine/strategy.py`: strategy contract and worker.
 - `src/nifty_engine/engine.py`: independent bounded queues, atomic all-worker fan-out, backpressure, worker-failure propagation and graceful drain.
-- `src/nifty_engine/runtime.py`: persisted ingestion and coordinated worker lifecycle; `run_paper_runtime()` owns startup, cancellation cleanup and drain.
+- `src/nifty_engine/runtime.py`: persisted ingestion, completed-candle persistence and coordinated worker lifecycle; `run_paper_runtime()` owns startup, cancellation cleanup and drain.
+- `src/nifty_engine/candles.py`: session-anchored 1m/5m/15m completed-candle builder from validated LTP events.
 - `src/nifty_engine/risk.py`: central entry risk gate.
 - `src/nifty_engine/execution.py`: paper-only fill simulation.
 - `src/nifty_engine/storage.py`: SQLite audit persistence.
@@ -347,3 +349,31 @@ Paste this message in the new chat:
 - Added a provider-stream closure regression test and strengthened the shutdown test so `stop()` must wait when the queue is full.
 - Latest verified CI run #180: Ruff passed; **58 tests passed in 0.32s**. The code head validated by that run is `3375b091928e4b830912aca91b80012752202217`.
 - Draft PR #4 is open for user review. Do not merge automatically.
+
+
+
+## 13. Latest continuation update — 2026-12-03 (shared candle engine)
+
+### Scope and behavior
+- Implemented on `feature/shared-candle-engine`, based on main after PR #4 was merged.
+- `CandleBuilder` consumes validated LTP `MarketEvent` objects and constructs independent 1m, 5m and 15m OHLC bars for the regular NSE session (09:15–15:30 Asia/Kolkata).
+- All timeframe buckets are anchored to 09:15 IST. `Candle.timestamp` is the UTC start of the candle interval.
+- A bar is emitted only after its interval has ended, when a later event crosses the boundary, or when the caller explicitly invokes `close_session(date)`. A temporary disconnect/process shutdown does not automatically finalize a forming bar.
+- No bar is created for an interval with no LTP events. A gap closes the last observed bar but does not create synthetic intermediate bars.
+- Per instrument, event timestamps must be strictly increasing. Duplicate/equal and out-of-order LTP timestamps raise `CandleBuildError`; they are not silently used to rewrite completed candles.
+- The INDstocks event timestamp is the provider WebSocket envelope timestamp. It is used for bucketing but is **not** asserted to be exchange trade time.
+- LTP-only frames do not contain validated traded volume. Candle volume is therefore `NULL`/Python `None`, never fabricated as zero.
+- SQLite migrates the existing `candles.volume NOT NULL` table to nullable volume while preserving existing rows and the existing candle key/index. Completed candles remain idempotent by (instrument, timeframe, timestamp).
+- `run_paper_market_data` now builds and persists completed candles before publishing the original raw `MarketEvent` to the existing worker fan-out. The worker contract is not changed to candle events in this milestone; strategy activation remains disabled.
+
+### Explicit limitations
+- This is regular-session time bucketing, not an official exchange-calendar implementation. Holidays, special sessions and schedule changes are not inferred.
+- No historical backfill, quote/depth normalization, Greeks alignment, indicator calculations, candle-to-worker event conversion or strategy signal logic is included.
+- The builder is in-memory. Deterministic replay of the same ordered event sequence into a fresh builder is covered, but active-candle reconstruction after process restart is not implemented.
+- The current WebSocket timestamp is a provider-envelope timestamp, not independently verified exchange trade time. Candle correctness is therefore conditional on the provider timestamp's ordering and meaning.
+- Explicitly call `close_session(date)` only after confirming the session has ended. Do not call it during a transient feed interruption.
+
+### Validation
+- New tests cover session anchoring, 1m/5m/15m OHLC, empty-interval handling, late/duplicate timestamps, invalid LTP, session close, deterministic replay, nullable volume migration and runtime persistence.
+- GitHub Actions validation is pending for this branch. Do not report the milestone as CI-validated until the latest PR-head run passes Ruff and pytest.
+- Paper-only/read-only boundary unchanged. No broker order APIs or strategy activation were introduced.
