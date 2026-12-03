@@ -7,7 +7,7 @@ import pytest
 from nifty_engine.engine import ParallelStrategyEngine
 from nifty_engine.market_data import MarketDataProvider
 from nifty_engine.models import MarketEvent
-from nifty_engine.runtime import run_paper_market_data
+from nifty_engine.runtime import run_paper_market_data, run_paper_runtime
 from nifty_engine.storage import SQLiteAuditStore
 from nifty_engine.strategy import Strategy, StrategyWorker
 
@@ -108,4 +108,101 @@ async def test_runtime_rejects_non_positive_event_limit(tmp_path):
     engine = ParallelStrategyEngine([])
     with pytest.raises(ValueError, match="max_events must be positive"):
         await run_paper_market_data(FiniteProvider([]), store, engine, max_events=0)
+    store.close()
+
+
+@pytest.mark.asyncio
+async def test_paper_runtime_owns_workers_and_drains_finite_provider(tmp_path):
+    store = SQLiteAuditStore(tmp_path / "runtime-owned.sqlite3")
+    first = EventRecorder("S1")
+    second = EventRecorder("S2")
+    engine = ParallelStrategyEngine(
+        [StrategyWorker(first), StrategyWorker(second)],
+        queue_size=1,
+    )
+
+    published = await run_paper_runtime(
+        FiniteProvider([make_event("e1"), make_event("e2"), make_event("e3")]),
+        store,
+        engine,
+    )
+
+    assert published == 3
+    assert first.events == ["e1", "e2", "e3"]
+    assert second.events == ["e1", "e2", "e3"]
+    store.close()
+
+
+@pytest.mark.asyncio
+async def test_paper_runtime_cancellation_closes_provider_and_drains_persisted_events(
+    tmp_path,
+):
+    class EndlessProvider(MarketDataProvider):
+        def __init__(self):
+            self.closed = False
+
+        async def stream(self):
+            event_number = 0
+            try:
+                while True:
+                    yield make_event(f"e{event_number}")
+                    event_number += 1
+                    await asyncio.sleep(0)
+            finally:
+                self.closed = True
+
+    class NotifyingRecorder(EventRecorder):
+        def __init__(self, strategy_id):
+            super().__init__(strategy_id)
+            self.first_event_seen = asyncio.Event()
+
+        def on_market_event(self, event):
+            super().on_market_event(event)
+            self.first_event_seen.set()
+
+    store = SQLiteAuditStore(tmp_path / "runtime-cancel.sqlite3")
+    provider = EndlessProvider()
+    recorder = NotifyingRecorder("S1")
+    engine = ParallelStrategyEngine([StrategyWorker(recorder)], queue_size=1)
+    runtime_task = asyncio.create_task(run_paper_runtime(provider, store, engine))
+
+    await recorder.first_event_seen.wait()
+    runtime_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await runtime_task
+
+    stored_count = store._connection.execute(
+        "SELECT COUNT(*) FROM market_events"
+    ).fetchone()[0]
+    assert provider.closed
+    assert stored_count == len(recorder.events)
+    store.close()
+
+
+@pytest.mark.asyncio
+async def test_paper_runtime_stops_ingestion_when_a_worker_fails(tmp_path):
+    class FailingStrategy(EventRecorder):
+        def on_market_event(self, event):
+            raise ValueError("strategy worker failed")
+
+    class TrackedProvider(FiniteProvider):
+        def __init__(self, events):
+            super().__init__(events)
+            self.closed = False
+
+        async def stream(self):
+            try:
+                async for event in super().stream():
+                    yield event
+            finally:
+                self.closed = True
+
+    store = SQLiteAuditStore(tmp_path / "runtime-worker-failure.sqlite3")
+    provider = TrackedProvider([make_event("e1"), make_event("e2")])
+    engine = ParallelStrategyEngine([StrategyWorker(FailingStrategy("S1"))])
+
+    with pytest.raises(ValueError, match="strategy worker failed"):
+        await run_paper_runtime(provider, store, engine)
+
+    assert provider.closed
     store.close()
