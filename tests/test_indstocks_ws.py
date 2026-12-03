@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import nifty_engine.indstocks_ws as indstocks_ws
+from nifty_engine import indstocks_ws
 from nifty_engine.indstocks_ws import (
     IndstocksPriceWebSocket,
     IndstocksWebSocketError,
@@ -173,7 +173,9 @@ def test_indstocks_websocket_implements_shared_market_provider_contract():
 
 
 @pytest.mark.asyncio
-async def test_short_connections_use_exponential_backoff_until_a_stable_session():
+async def test_short_connections_use_exponential_backoff_until_a_stable_session(
+    monkeypatch,
+):
     class ClosingWebSocket:
         async def send(self, message):
             self.message = message
@@ -195,7 +197,11 @@ async def test_short_connections_use_exponential_backoff_until_a_stable_session(
         pass
 
     clock_values = iter([0.0, 1.0, 2.0, 33.0, 34.0, 35.0])
-    monkeypatch_time = SimpleNamespace(monotonic=lambda: next(clock_values))
+    monkeypatch.setattr(
+        indstocks_ws,
+        "time",
+        SimpleNamespace(monotonic=lambda: next(clock_values)),
+    )
     delays = []
 
     async def fake_sleep(delay):
@@ -203,6 +209,7 @@ async def test_short_connections_use_exponential_backoff_until_a_stable_session(
         if len(delays) == 3:
             raise StopRetries
 
+    monkeypatch.setattr(indstocks_ws.asyncio, "sleep", fake_sleep)
     provider = IndstocksPriceWebSocket(
         "test-token",
         ["NIDX:40000001"],
@@ -211,16 +218,9 @@ async def test_short_connections_use_exponential_backoff_until_a_stable_session(
         reconnect_stable_seconds=30,
         connect_factory=lambda *args, **kwargs: Connection(),
     )
-    original_time = indstocks_ws.time
-    original_sleep = asyncio.sleep
-    indstocks_ws.time = monkeypatch_time
-    asyncio.sleep = fake_sleep
-    try:
-        with pytest.raises(StopRetries):
-            await anext(provider.stream())
-    finally:
-        indstocks_ws.time = original_time
-        asyncio.sleep = original_sleep
+
+    with pytest.raises(StopRetries):
+        await anext(provider.stream())
 
     # First brief connection: 1s. Second stable connection resets the delay:
     # 1s again. Third brief connection then backs off to 2s.
