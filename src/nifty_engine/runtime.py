@@ -1,8 +1,9 @@
 """Fail-closed paper market-data ingestion and coordinated worker lifecycle."""
 
 import asyncio
+from contextlib import suppress
 
-from nifty_engine.engine import ParallelStrategyEngine
+from nifty_engine.engine import ParallelStrategyEngine, StrategyWorkerError
 from nifty_engine.market_data import MarketDataProvider, PersistingMarketDataProvider
 from nifty_engine.models import MarketEvent
 from nifty_engine.storage import SQLiteAuditStore
@@ -97,10 +98,7 @@ async def run_paper_runtime(
         await asyncio.gather(ingestion_task, return_exceptions=True)
 
         if not worker_task.done():
-            try:
+            with suppress(StrategyWorkerError):
                 await engine.stop()
-            except Exception:
-                # Preserve the original ingestion/cancellation/worker exception.
-                pass
         await asyncio.gather(worker_task, return_exceptions=True)
         raise
