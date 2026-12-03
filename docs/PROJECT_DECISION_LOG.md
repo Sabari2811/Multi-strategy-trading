@@ -147,3 +147,14 @@ This log records user requirements, explicit decisions, implementation milestone
 - Validation caveat: GitHub Actions run #158 on intermediate commit `c56ada8` failed at Ruff before pytest. The logged findings (S110/BLE001 broad exception suppression and PLR0402 import style) were corrected in subsequent commits. No success claim is made until a workflow run for the latest branch HEAD completes successfully.
 - Still pending: validated candle construction from LTP events; historical candle backfill schema/consistency verification; completed-candle and missing-data policies; reusable indicator/market-context service; option quote/Greeks timestamp alignment; final strategy specifications and individual strategy implementations.
 - Paper-only boundary unchanged. No broker order APIs, live execution, or strategy activation was introduced.
+
+
+### 2026-12-03 — Runtime lifecycle CI verified
+- GitHub Actions run #180 completed successfully for code head `3375b091928e4b830912aca91b80012752202217`.
+- `ruff check .`: **All checks passed**.
+- `pytest -q`: **58 passed in 0.32s**.
+- CI uncovered and helped correct a provider-lifecycle issue: cancelling the ingestion task did not explicitly close the async iterator beneath the persist-before-publish wrapper. `PersistingMarketDataProvider.stream()` now explicitly closes its wrapped source iterator in `finally`; `run_paper_market_data()` explicitly closes the persistence wrapper iterator. This propagates cancellation to the underlying INDstocks WebSocket async generator/context and releases the connection.
+- Added a regression test proving the wrapped provider generator is closed when its consumer shuts down. The engine shutdown test now verifies stop waits for capacity when a bounded queue is full.
+- Draft PR #4 is open against `main`: https://github.com/Sabari2811/Multi-strategy-trading/pull/4. PR head code commit validated by run #180 is `3375b091928e4b830912aca91b80012752202217`. The PR is intentionally still a draft; user review and approval are required before merge.
+- The user does not need to repeatedly paste terminal output for this milestone. CI has validated the code; once the documentation-only follow-up commits also complete their CI run, the user only needs to pull the branch locally.
+- The common candle builder, historical backfill verification, indicator service, quote/Greeks alignment and individual strategy implementations remain future work. No strategy was activated and no live broker API was added.
