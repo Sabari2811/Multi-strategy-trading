@@ -1,8 +1,8 @@
 # Multi-Strategy NIFTY Paper Trading Engine — Master Handoff
 
-**Last updated:** 2026-12-02  
+**Last updated:** 2026-12-03  
 **Repository:** https://github.com/Sabari2811/Multi-strategy-trading  
-**Active development branch:** `feature/persisted-market-runtime`  
+**Active development branch:** `feature/runtime-lifecycle-backpressure`  
 **Runtime:** Windows + VS Code + PowerShell, Python local virtual environment  
 **Mode:** PAPER ONLY — permanently no live broker execution
 
@@ -28,12 +28,14 @@ Non-negotiable requirements:
 Repository: `Sabari2811/Multi-strategy-trading`
 
 - PR #1 — backend foundation: **merged** into `main`.
-- PR #2 — INDstocks read-only adapter: open draft PR from `feature/indstocks-readonly-data` targeting `main` (verified 2026-12-02). Do not merge until the latest diff, local tests and CI are reviewed.
-- Active branch: `feature/indstocks-readonly-data`.
-- Latest known data-adapter code commit before the handoff docs: `eac9425558d1cd72b967492b4f18d528498260a2`.
-- Handoff strategy-document commits are recorded in Git history after that commit. Check branch HEAD before pulling.
+- PR #2 — INDstocks read-only adapter and data diagnostics: **merged** into `main`; merge commit `2bd93c8`.
+- PR #3 — persisted market runtime integration: **merged** into `main`; merge commit `9d41d9c`.
+- Current active development branch: `feature/runtime-lifecycle-backpressure`.
+- The feature branch was pushed to `origin` on 2026-12-03 and is based on the PR #3 merge commit. The lifecycle implementation is being prepared on this branch; create a PR only after the latest CI is green and the diff is reviewed.
 - The user's local clone is `D:\Projects\Multi-strategy-trading`.
-- The user has created and activated the repository-local `.venv`. Their active PowerShell prompt was `(.venv) PS D:\Projects\Multi-strategy-trading>`.
+- The user has a repository-local `.venv`. Their active PowerShell prompt is `(.venv) PS D:\Projects\Multi-strategy-trading>`.
+- The user's local `.gitignore` modification adding `*.egg-info/` is intentionally uncommitted and must remain untouched. It is not part of the GitHub feature branch.
+- Never stage, reset, stash, discard, or overwrite the user's local `.gitignore` modification or local `.env`.
 
 ## 3. Verified progress and validation
 
@@ -96,7 +98,7 @@ Do not describe the current adapter as a fully validated real-time trading feed.
 - `src/nifty_engine/config.py`: paper-only configuration.
 - `src/nifty_engine/models.py`: market events, signals, fills and candle models.
 - `src/nifty_engine/strategy.py`: strategy contract and worker.
-- `src/nifty_engine/engine.py`: independent queues and deep-copy fan-out.
+- `src/nifty_engine/engine.py`: independent bounded queues, atomic all-worker fan-out, backpressure, worker-failure propagation and graceful drain.
 - `src/nifty_engine/risk.py`: central entry risk gate.
 - `src/nifty_engine/execution.py`: paper-only fill simulation.
 - `src/nifty_engine/storage.py`: SQLite audit persistence.
@@ -201,7 +203,7 @@ The five strategy families and many high-level rules have been captured. Several
 
 Paste this message in the new chat:
 
-> Continue the project in GitHub repo `Sabari2811/Multi-strategy-trading`. First read `PROJECT_HANDOFF.md`, then all five files under `docs/strategies/`. Do not copy code from any other repository. Preserve the paper-only safety boundary: no broker order APIs ever. The user's local Windows clone is `D:\Projects\Multi-strategy-trading`, using its local `.venv`. The INDstocks REST snapshot connection was tested successfully on 2026-12-02: Ruff passed, 20 tests passed, and `python main.py --check-data` returned NIFTY expiry 2026-12-08, spot 25568.75 and 41 strike rows. This proves one REST option-chain read only, not a production live feed. Inspect current GitHub branch/PR/CI state before editing. Update the handoff and decision log whenever progress or decisions change. Continue Phase A: verify official INDstocks WebSocket docs, verify instrument IDs and payload schemas, implement timestamp/freshness/reconnect protection, test, commit, and update handoff. Never ask for or expose the user's API token.
+> Continue the project in GitHub repo `Sabari2811/Multi-strategy-trading`. Active branch: `feature/runtime-lifecycle-backpressure`. Read `PROJECT_HANDOFF.md`, all five strategy handoffs under `docs/strategies/`, and `docs/PROJECT_DECISION_LOG.md`. PR #1, PR #2 and PR #3 are merged into `main`; the current feature branch is based on merge commit `9d41d9c`. The user's local Windows clone is `D:\Projects\Multi-strategy-trading` with a local `.venv`; preserve their uncommitted `.gitignore` modification and never request or expose `.env`. Current work is shared runtime infrastructure only: atomic bounded fan-out, no-drop backpressure, worker-failure propagation, coordinated runtime shutdown, and stable WebSocket reconnect backoff. Strategy 01–05 are not implemented or enabled. No broker execution APIs may be added. Use GitHub Actions for automated Ruff/pytest validation where possible to reduce manual terminal work; do not claim success until the latest feature-branch run is complete and green. The next common-data milestone after runtime lifecycle is validated candle construction and timestamp-aligned derived features; historical candle backfill requires separate schema and consistency verification. Update this handoff and the decision log after each milestone.
 
 ## 10. Change log
 
@@ -306,3 +308,34 @@ Paste this message in the new chat:
 - This function does not create or activate workers. It requires an explicitly constructed engine and worker task from its caller. An empty engine can be used for persisted observation only.
 - This is an integration primitive, not yet an operational live runtime. INDstocks WebSocket adaptation, continuous-run lifecycle/stop handling, queue backpressure policy, candle construction and quote/Greeks alignment remain pending.
 - No strategy was activated, no broker API was added, and no live order capability exists.
+
+
+## 12. Latest continuation update — 2026-12-03 (bounded runtime lifecycle)
+
+### Scope and safety
+- This milestone is shared infrastructure for all five strategies, not Strategy 01 implementation. No strategy signal rules or strategy workers are enabled by default.
+- The project remains read-only market-data ingestion and PAPER ONLY. No broker order placement, modification, cancellation, or live execution API was added.
+- The user's local `.gitignore` change remains outside the remote feature branch.
+
+### Runtime and queue changes prepared on `feature/runtime-lifecycle-backpressure`
+- Strategy fan-out now checks capacity across every worker queue before enqueueing. It waits when any queue is full and performs the fan-out without an await between the capacity check and queue puts, so a single event is not delivered to only a subset merely because another queue is full.
+- Each worker continues to receive its own deep copy. Queues remain bounded. The chosen saturation policy is upstream backpressure; no event is intentionally dropped to make room.
+- Worker exceptions are surfaced as `StrategyWorkerError`, wake publishers waiting for capacity, and stop further fan-out. `wait_until_idle` also fails promptly instead of hanging indefinitely after a worker failure.
+- `stop()` stops new publications and places sentinels only after capacity is available, allowing already accepted queue entries to drain.
+- Added `run_paper_runtime()` to own the worker and ingestion tasks. Finite providers drain and stop automatically. For a continuous provider, cancelling the task running this helper closes the provider stream, completes any in-flight persisted event fan-out, then drains and stops workers.
+- Existing `run_paper_market_data()` remains available for callers that explicitly manage worker lifecycle.
+- INDstocks reconnect backoff no longer resets immediately after every successful handshake. It resets only after a connection has remained open for the configured stable interval (default 30 seconds), preventing rapid open-close loops from repeatedly restarting at the minimum delay.
+
+### Tests added
+- Atomic fan-out under an intentionally saturated worker queue.
+- Backpressure waits for the slowest queue and resumes without skipping a worker.
+- Graceful stop drains accepted events.
+- Worker failure unblocks publishers and is surfaced to callers.
+- Runtime-owned finite ingestion, cancellation cleanup, persisted-event draining, and worker-failure shutdown.
+- Reconnect exponential backoff and reset only after a stable connection.
+
+### Validation status and next steps
+- GitHub Actions run #158 for an intermediate commit failed at Ruff before pytest ran. Reported findings were the broad shutdown exception suppression and an import-style issue; these were corrected in later commits.
+- Do not treat the current feature branch as validated until the latest GitHub Actions run for its current HEAD completes with both Ruff and pytest passing.
+- User has not yet pulled these changes locally. After CI passes, provide one concise pull/validation command; do not ask for repeated terminal file dumps.
+- Still pending after this runtime milestone: common candle construction from validated market events, historical-data backfill contract, completed-candle storage/quality rules, indicator calculation service, quote/Greeks timestamp alignment, and individual strategy specifications.
