@@ -121,7 +121,7 @@ async def test_worker_failure_unblocks_publish_waiting_for_capacity():
     with pytest.raises(StrategyWorkerError, match="worker failure"):
         await engine.publish(make_event("e2"))
 
-    with pytest.raises(ValueError, match="strategy calculation failed"):
+    with pytest.raises(StrategyWorkerError, match="worker failed"):
         await worker_task
 
 
@@ -135,7 +135,7 @@ async def test_wait_until_idle_fails_if_worker_fails_with_queued_events():
     worker_task = asyncio.create_task(engine.run())
     await engine.publish(make_event("e1"))
 
-    with pytest.raises(ValueError, match="worker failed"):
+    with pytest.raises(StrategyWorkerError, match="worker failed"):
         await worker_task
     with pytest.raises(StrategyWorkerError, match="worker failure"):
         await engine.wait_until_idle()
