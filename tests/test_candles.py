@@ -3,7 +3,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from nifty_engine.candles import CandleBuildError, CandleBuilder
+from nifty_engine.candles import CandleBuilder, CandleBuildError
 from nifty_engine.models import MarketEvent
 
 IST = ZoneInfo("Asia/Kolkata")
