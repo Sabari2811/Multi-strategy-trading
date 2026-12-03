@@ -40,13 +40,17 @@ async def run_paper_market_data(
         raise ValueError("max_events must be positive when supplied")
 
     persisted_provider = PersistingMarketDataProvider(provider, store)
+    persisted_stream = persisted_provider.stream()
     published = 0
-    async for event in persisted_provider.stream():
-        await _publish_without_abandoning(engine, event)
-        published += 1
-        if max_events is not None and published >= max_events:
-            break
-    return published
+    try:
+        async for event in persisted_stream:
+            await _publish_without_abandoning(engine, event)
+            published += 1
+            if max_events is not None and published >= max_events:
+                break
+        return published
+    finally:
+        await persisted_stream.aclose()
 
 
 async def run_paper_runtime(
