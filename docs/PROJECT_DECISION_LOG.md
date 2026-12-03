@@ -158,3 +158,17 @@ This log records user requirements, explicit decisions, implementation milestone
 - Draft PR #4 is open against `main`: https://github.com/Sabari2811/Multi-strategy-trading/pull/4. PR head code commit validated by run #180 is `3375b091928e4b830912aca91b80012752202217`. The PR is intentionally still a draft; user review and approval are required before merge.
 - The user does not need to repeatedly paste terminal output for this milestone. CI has validated the code; once the documentation-only follow-up commits also complete their CI run, the user only needs to pull the branch locally.
 - The common candle builder, historical backfill verification, indicator service, quote/Greeks alignment and individual strategy implementations remain future work. No strategy was activated and no live broker API was added.
+
+
+### 2026-12-03 — Shared completed-candle engine implementation
+- Added an in-memory candle builder for validated INDstocks LTP MarketEvents, producing independent 1m, 5m and 15m OHLC candles anchored to the regular NSE session open (09:15 Asia/Kolkata).
+- Candle timestamps represent the UTC start of their interval. The provider WebSocket envelope timestamp is the bucketing clock; its semantics are preserved as provider time and are not asserted to be exchange trade time.
+- A candle completes when a later event crosses its interval boundary or the caller explicitly confirms session close with `close_session(date)`. Disconnect/cancellation does not flush a forming candle.
+- Empty intervals are omitted. No synthetic candles are generated for intervals without LTP events. Per-instrument timestamps must be strictly increasing; duplicate/equal or out-of-order ticks fail closed.
+- The LTP feed has no validated traded-volume field, so Candle.volume is nullable and stored as SQL NULL rather than a fabricated zero.
+- Added a backward-compatible SQLite table rebuild migration from the previous `volume REAL NOT NULL` schema, preserving existing candle rows and idempotent keys.
+- Runtime integration persists completed candles before publishing the original raw market event to the existing worker fan-out. Workers still receive raw MarketEvents; conversion to completed-candle events and strategy activation are not part of this change.
+- Added tests for candle OHLC/timeframe aggregation, session boundaries, no-empty-bars, out-of-order rejection, invalid LTP, explicit session finalization, deterministic ordered replay, legacy DB migration and runtime persistence.
+- Limitations: no official holiday/special-session calendar, historical backfill, quote/Greeks alignment, indicator service, or active-candle restart recovery. Deterministic replay tests cover a fresh builder replaying the same ordered event sequence, not crash recovery.
+- Implementation branch: `feature/shared-candle-engine`, created from main after PR #4 merge commit `33721ac8a9138223ee06500be814b6b6fbc98039`. CI status is pending until the PR-head workflow completes.
+- Paper-only/read-only boundary unchanged; no broker order APIs or strategy workers enabled by this milestone.
