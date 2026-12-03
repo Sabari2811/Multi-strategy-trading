@@ -40,6 +40,12 @@ class PersistingMarketDataProvider(MarketDataProvider):
         self._store = store
 
     async def stream(self) -> AsyncIterator[MarketEvent]:
-        async for event in self._provider.stream():
-            if self._store.record_market_event(event):
-                yield event
+        source_stream = self._provider.stream()
+        try:
+            async for event in source_stream:
+                if self._store.record_market_event(event):
+                    yield event
+        finally:
+            close = getattr(source_stream, "aclose", None)
+            if close is not None:
+                await close()
