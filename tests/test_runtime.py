@@ -201,7 +201,7 @@ async def test_paper_runtime_stops_ingestion_when_a_worker_fails(tmp_path):
     provider = TrackedProvider([make_event("e1"), make_event("e2")])
     engine = ParallelStrategyEngine([StrategyWorker(FailingStrategy("S1"))])
 
-    with pytest.raises(StrategyWorkerError, match="worker failure"):
+    with pytest.raises(StrategyWorkerError, match="worker failed"):
         await run_paper_runtime(provider, store, engine)
 
     assert provider.closed
