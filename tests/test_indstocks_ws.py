@@ -1,7 +1,10 @@
+import asyncio
 import json
+from types import SimpleNamespace
 
 import pytest
 
+import nifty_engine.indstocks_ws as indstocks_ws
 from nifty_engine.indstocks_ws import (
     IndstocksPriceWebSocket,
     IndstocksWebSocketError,
@@ -83,10 +86,24 @@ def test_ignores_heartbeat_and_non_ltp_messages():
     "frame, message",
     [
         ("not-json", "invalid JSON"),
-        (json.dumps({"mode": "ltp", "instrument": "999", "timestamp": 1, "data": {"ltp": 10}}),
-         "unknown or ambiguous"),
-        (json.dumps({"mode": "ltp", "instrument": "40000001", "timestamp": 1, "data": {"ltp": 0}}),
-         "invalid last traded price"),
+        (
+            json.dumps({
+                "mode": "ltp",
+                "instrument": "999",
+                "timestamp": 1,
+                "data": {"ltp": 10},
+            }),
+            "unknown or ambiguous",
+        ),
+        (
+            json.dumps({
+                "mode": "ltp",
+                "instrument": "40000001",
+                "timestamp": 1,
+                "data": {"ltp": 0},
+            }),
+            "invalid last traded price",
+        ),
     ],
 )
 def test_rejects_malformed_or_unmapped_frames(frame, message):
@@ -142,9 +159,69 @@ def test_validates_subscription_size_and_tokens():
         IndstocksPriceWebSocket("token", ["40000001"])
     with pytest.raises(ValueError, match="3000"):
         IndstocksPriceWebSocket("token", [f"NFO:{i}" for i in range(3001)])
-
+    with pytest.raises(ValueError, match="reconnect_stable_seconds"):
+        IndstocksPriceWebSocket(
+            "token",
+            ["NIDX:40000001"],
+            reconnect_stable_seconds=0,
+        )
 
 
 def test_indstocks_websocket_implements_shared_market_provider_contract():
     provider = IndstocksPriceWebSocket("test-token", ["NIDX:40000001"])
     assert isinstance(provider, MarketDataProvider)
+
+
+@pytest.mark.asyncio
+async def test_short_connections_use_exponential_backoff_until_a_stable_session():
+    class ClosingWebSocket:
+        async def send(self, message):
+            self.message = message
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            raise StopAsyncIteration
+
+    class Connection:
+        async def __aenter__(self):
+            return ClosingWebSocket()
+
+        async def __aexit__(self, exc_type, exc, traceback):
+            return False
+
+    class StopRetries(Exception):
+        pass
+
+    clock_values = iter([0.0, 1.0, 2.0, 33.0, 34.0, 35.0])
+    monkeypatch_time = SimpleNamespace(monotonic=lambda: next(clock_values))
+    delays = []
+
+    async def fake_sleep(delay):
+        delays.append(delay)
+        if len(delays) == 3:
+            raise StopRetries
+
+    provider = IndstocksPriceWebSocket(
+        "test-token",
+        ["NIDX:40000001"],
+        reconnect_initial_seconds=1,
+        reconnect_max_seconds=8,
+        reconnect_stable_seconds=30,
+        connect_factory=lambda *args, **kwargs: Connection(),
+    )
+    original_time = indstocks_ws.time
+    original_sleep = asyncio.sleep
+    indstocks_ws.time = monkeypatch_time
+    asyncio.sleep = fake_sleep
+    try:
+        with pytest.raises(StopRetries):
+            await anext(provider.stream())
+    finally:
+        indstocks_ws.time = original_time
+        asyncio.sleep = original_sleep
+
+    # First brief connection: 1s. Second stable connection resets the delay:
+    # 1s again. Third brief connection then backs off to 2s.
+    assert delays == [1, 1, 2]
