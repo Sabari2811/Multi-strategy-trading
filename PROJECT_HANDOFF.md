@@ -375,5 +375,5 @@ Paste this message in the new chat:
 
 ### Validation
 - New tests cover session anchoring, 1m/5m/15m OHLC, empty-interval handling, late/duplicate timestamps, invalid LTP, session close, deterministic replay, nullable volume migration and runtime persistence.
-- GitHub Actions validation is pending for this branch. Do not report the milestone as CI-validated until the latest PR-head run passes Ruff and pytest.
+- GitHub Actions run #200 completed successfully for PR-head commit `06512b853f47116e3b4f1a85fb4adead879bee88`: Ruff passed and pytest reported **71 passed in 0.46s**. Re-check CI if any further code commit is added.
 - Paper-only/read-only boundary unchanged. No broker order APIs or strategy activation were introduced.
