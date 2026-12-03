@@ -87,6 +87,10 @@ class ParallelStrategyEngine:
 
         try:
             await asyncio.gather(*tasks.values())
+        except Exception as exc:
+            raise StrategyWorkerError(
+                "strategy worker failed; market-data fan-out stopped"
+            ) from exc
         finally:
             self._stopping = True
             self._capacity_changed.set()
