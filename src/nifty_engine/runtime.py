@@ -3,6 +3,7 @@
 import asyncio
 from contextlib import suppress
 
+from nifty_engine.candles import CandleBuilder
 from nifty_engine.engine import ParallelStrategyEngine, StrategyWorkerError
 from nifty_engine.market_data import MarketDataProvider, PersistingMarketDataProvider
 from nifty_engine.models import MarketEvent
@@ -28,22 +29,24 @@ async def run_paper_market_data(
     engine: ParallelStrategyEngine,
     *,
     max_events: int | None = None,
+    candle_builder: CandleBuilder | None = None,
 ) -> int:
-    """Persist each unique event before fan-out; return the number published.
+    """Persist unique events, build/persist completed candles, then fan out ticks.
 
-    A storage exception propagates and stops ingestion before the event reaches
-    any worker queue. max_events counts successfully persisted, published unique
-    events, not duplicate provider deliveries. Worker lifecycle remains owned by
-    the caller; use run_paper_runtime() to start, drain and stop workers safely.
+    Candle construction is shared infrastructure only. Workers continue to
+    receive the original MarketEvent contract; no strategy is activated here.
     """
     if max_events is not None and max_events < 1:
         raise ValueError("max_events must be positive when supplied")
 
     persisted_provider = PersistingMarketDataProvider(provider, store)
     persisted_stream = persisted_provider.stream()
+    builder = candle_builder or CandleBuilder()
     published = 0
     try:
         async for event in persisted_stream:
+            for candle in builder.on_event(event):
+                store.record_candle(candle)
             await _publish_without_abandoning(engine, event)
             published += 1
             if max_events is not None and published >= max_events:
@@ -59,6 +62,7 @@ async def run_paper_runtime(
     engine: ParallelStrategyEngine,
     *,
     max_events: int | None = None,
+    candle_builder: CandleBuilder | None = None,
 ) -> int:
     """Own ingestion and worker tasks, draining accepted events on shutdown.
 
@@ -73,11 +77,18 @@ async def run_paper_runtime(
             store,
             engine,
             max_events=max_events,
+            candle_builder=candle_builder,
         )
 
     worker_task = asyncio.create_task(engine.run(), name="paper-strategy-workers")
     ingestion_task = asyncio.create_task(
-        run_paper_market_data(provider, store, engine, max_events=max_events),
+        run_paper_market_data(
+            provider,
+            store,
+            engine,
+            max_events=max_events,
+            candle_builder=candle_builder,
+        ),
         name="paper-market-data-ingestion",
     )
 
@@ -87,7 +98,6 @@ async def run_paper_runtime(
             return_when=asyncio.FIRST_COMPLETED,
         )
         if worker_task in done:
-            # Propagate the worker exception, or report an unexpected clean exit.
             await worker_task
             raise RuntimeError("strategy workers stopped before market-data ingestion")
 

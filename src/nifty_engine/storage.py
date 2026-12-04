@@ -73,14 +73,52 @@ class SQLiteAuditStore:
                 high REAL NOT NULL,
                 low REAL NOT NULL,
                 close REAL NOT NULL,
-                volume REAL NOT NULL,
+                volume REAL,
                 PRIMARY KEY (instrument, timeframe, timestamp)
             );
             CREATE INDEX IF NOT EXISTS idx_candles_time
                 ON candles(timeframe, timestamp);
             """
         )
+        self._migrate_candle_volume_nullable()
         self._connection.commit()
+
+    def _migrate_candle_volume_nullable(self) -> None:
+        """Rebuild the legacy candles table without losing existing OHLCV rows."""
+        columns = self._connection.execute("PRAGMA table_info(candles)").fetchall()
+        volume_column = next((column for column in columns if column[1] == "volume"), None)
+        if volume_column is None or volume_column[3] == 0:
+            return
+
+        self._connection.execute("DROP INDEX IF EXISTS idx_candles_time")
+        self._connection.execute("ALTER TABLE candles RENAME TO candles_legacy")
+        self._connection.execute(
+            """
+            CREATE TABLE candles (
+                instrument TEXT NOT NULL,
+                timeframe TEXT NOT NULL,
+                timestamp TEXT NOT NULL,
+                open REAL NOT NULL,
+                high REAL NOT NULL,
+                low REAL NOT NULL,
+                close REAL NOT NULL,
+                volume REAL,
+                PRIMARY KEY (instrument, timeframe, timestamp)
+            )
+            """
+        )
+        self._connection.execute(
+            """
+            INSERT INTO candles
+            (instrument, timeframe, timestamp, open, high, low, close, volume)
+            SELECT instrument, timeframe, timestamp, open, high, low, close, volume
+            FROM candles_legacy
+            """
+        )
+        self._connection.execute("DROP TABLE candles_legacy")
+        self._connection.execute(
+            "CREATE INDEX idx_candles_time ON candles(timeframe, timestamp)"
+        )
 
     def record_signal(
         self, signal: StrategySignal, accepted: bool, risk_reason: str

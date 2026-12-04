@@ -158,3 +158,26 @@ This log records user requirements, explicit decisions, implementation milestone
 - Draft PR #4 is open against `main`: https://github.com/Sabari2811/Multi-strategy-trading/pull/4. PR head code commit validated by run #180 is `3375b091928e4b830912aca91b80012752202217`. The PR is intentionally still a draft; user review and approval are required before merge.
 - The user does not need to repeatedly paste terminal output for this milestone. CI has validated the code; once the documentation-only follow-up commits also complete their CI run, the user only needs to pull the branch locally.
 - The common candle builder, historical backfill verification, indicator service, quote/Greeks alignment and individual strategy implementations remain future work. No strategy was activated and no live broker API was added.
+
+
+### 2026-12-03 — Shared completed-candle engine implementation
+- Added an in-memory candle builder for validated INDstocks LTP MarketEvents, producing independent 1m, 5m and 15m OHLC candles anchored to the regular NSE session open (09:15 Asia/Kolkata).
+- Candle timestamps represent the UTC start of their interval. The provider WebSocket envelope timestamp is the bucketing clock; its semantics are preserved as provider time and are not asserted to be exchange trade time.
+- A candle completes when a later event crosses its interval boundary or the caller explicitly confirms session close with `close_session(date)`. Disconnect/cancellation does not flush a forming candle.
+- Empty intervals are omitted. No synthetic candles are generated for intervals without LTP events. Per-instrument timestamps must be strictly increasing; duplicate/equal or out-of-order ticks fail closed.
+- The LTP feed has no validated traded-volume field, so Candle.volume is nullable and stored as SQL NULL rather than a fabricated zero.
+- Added a backward-compatible SQLite table rebuild migration from the previous `volume REAL NOT NULL` schema, preserving existing candle rows and idempotent keys.
+- Runtime integration persists completed candles before publishing the original raw market event to the existing worker fan-out. Workers still receive raw MarketEvents; conversion to completed-candle events and strategy activation are not part of this change.
+- Added tests for candle OHLC/timeframe aggregation, session boundaries, no-empty-bars, out-of-order rejection, invalid LTP, explicit session finalization, deterministic ordered replay, legacy DB migration and runtime persistence.
+- Limitations: no official holiday/special-session calendar, historical backfill, quote/Greeks alignment, indicator service, or active-candle restart recovery. Deterministic replay tests cover a fresh builder replaying the same ordered event sequence, not crash recovery.
+- Implementation branch: `feature/shared-candle-engine`, created from main after PR #4 merge commit `33721ac8a9138223ee06500be814b6b6fbc98039`. Draft PR #5 is open against main. GitHub Actions run #200 passed Ruff and all **71 tests** in 0.46s on PR-head code commit `06512b853f47116e3b4f1a85fb4adead879bee88`.
+- Paper-only/read-only boundary unchanged; no broker order APIs or strategy workers enabled by this milestone.
+
+
+### 2026-12-04 — Candle replay and persistence restart audit
+- Added replay tests for exact 1m/5m/15m boundaries, OHLC aggregation, sparse intervals, and pre-open/post-close handling.
+- Added persistence restart test: completed candles survive SQLite close/reopen.
+- Added an explicit regression/limitation test: a new in-memory CandleBuilder does not recover an unfinished candle from a prior process. This is expected under the current design; active-candle checkpoint/recovery remains future work. Do not silently synthesize or restore a partial bar.
+- CI run #210 passed Ruff and **75 tests in 0.43s** at code commit `551e649f3f95cea73e2e3dc35df9ce664e37d183`.
+- The initial audit fixture's expected 5m OHLC was corrected after CI demonstrated that a tick arriving after a bucket boundary cannot be included in the already-completed candle. The corrected boundary assertions pass.
+- No production code, strategy logic, or broker execution capability changed. PR #5 remains open/unmerged for user review.

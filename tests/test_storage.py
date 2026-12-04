@@ -1,3 +1,4 @@
+import sqlite3
 from datetime import UTC, datetime
 
 import pytest
@@ -36,14 +37,10 @@ def test_store_rejects_non_simulated_fill(tmp_path):
         side=Side.BUY, quantity=1, fill_price=101, simulated=False,
     )
     try:
-        store.record_fill(fill)
-    except ValueError as exc:
-        assert "non-simulated" in str(exc)
-    else:
-        raise AssertionError("non-simulated fill should be rejected")
+        with pytest.raises(ValueError, match="non-simulated"):
+            store.record_fill(fill)
     finally:
         store.close()
-
 
 
 def test_market_events_are_idempotent_and_keep_timestamp_provenance(tmp_path):
@@ -127,4 +124,46 @@ def test_candle_load_limit_is_validated(tmp_path):
     store = SQLiteAuditStore(tmp_path / "market.sqlite3")
     with pytest.raises(ValueError, match="limit"):
         store.load_candles("NIFTY", "5m", limit=0)
+    store.close()
+
+
+def test_legacy_non_nullable_candle_volume_migrates_without_data_loss(tmp_path):
+    database = tmp_path / "legacy.sqlite3"
+    connection = sqlite3.connect(database)
+    connection.execute(
+        """CREATE TABLE candles (
+            instrument TEXT NOT NULL,
+            timeframe TEXT NOT NULL,
+            timestamp TEXT NOT NULL,
+            open REAL NOT NULL,
+            high REAL NOT NULL,
+            low REAL NOT NULL,
+            close REAL NOT NULL,
+            volume REAL NOT NULL,
+            PRIMARY KEY (instrument, timeframe, timestamp)
+        )"""
+    )
+    connection.execute(
+        """INSERT INTO candles VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        ("NIFTY", "1m", "2026-12-03T03:45:00+00:00", 100, 101, 99, 100.5, 55),
+    )
+    connection.commit()
+    connection.close()
+
+    store = SQLiteAuditStore(database)
+    volume_info = next(
+        row for row in store._connection.execute("PRAGMA table_info(candles)")
+        if row[1] == "volume"
+    )
+    assert volume_info[3] == 0
+    old = store.load_candles("NIFTY", "1m")
+    assert len(old) == 1
+    assert old[0].volume == 55
+
+    unknown_volume = Candle(
+        "NIFTY", "1m", datetime(2026, 12, 3, 3, 46, tzinfo=UTC),
+        100, 102, 99, 101, None,
+    )
+    assert store.record_candle(unknown_volume)
+    assert store.load_candles("NIFTY", "1m")[-1].volume is None
     store.close()
