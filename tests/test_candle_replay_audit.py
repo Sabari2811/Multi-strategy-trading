@@ -1,13 +1,11 @@
 """Focused replay/restart audit for the shared NSE candle pipeline."""
 
 from datetime import UTC, datetime
-from zoneinfo import ZoneInfo
 
 from nifty_engine.candles import CandleBuilder
 from nifty_engine.models import Candle, MarketEvent
 from nifty_engine.storage import SQLiteAuditStore
 
-IST = ZoneInfo("Asia/Kolkata")
 SESSION_DATE = "2026-12-03"
 
 
@@ -33,12 +31,20 @@ def test_replay_closes_all_timeframes_at_their_exact_session_boundaries():
     emitted = [candle for event in events for candle in builder.on_event(event)]
     assert {(c.timeframe, c.timestamp) for c in emitted} == {
         ("1m", datetime(2026, 12, 3, 3, 45, tzinfo=UTC)),
-        ("1m", datetime(2026, 12, 3, 3, 46, tzinfo=UTC)),
-        ("1m", datetime(2026, 12, 3, 3, 47, tzinfo=UTC)),
-        ("1m", datetime(2026, 12, 3, 3, 48, tzinfo=UTC)),
         ("1m", datetime(2026, 12, 3, 3, 49, tzinfo=UTC)),
+        ("1m", datetime(2026, 12, 3, 3, 50, tzinfo=UTC)),
         ("5m", datetime(2026, 12, 3, 3, 45, tzinfo=UTC)),
+        ("5m", datetime(2026, 12, 3, 3, 50, tzinfo=UTC)),
     }
+
+    five_minute = next(
+        c for c in emitted
+        if c.timeframe == "5m"
+        and c.timestamp == datetime(2026, 12, 3, 3, 50, tzinfo=UTC)
+    )
+    assert (
+        five_minute.open, five_minute.high, five_minute.low, five_minute.close
+    ) == (103, 110, 103, 110)
 
     final = builder.on_event(ltp("at-15m", "09:30:00", 108))
     candle_15m = next(c for c in final if c.timeframe == "15m")
@@ -46,14 +52,13 @@ def test_replay_closes_all_timeframes_at_their_exact_session_boundaries():
     assert (candle_15m.open, candle_15m.high, candle_15m.low, candle_15m.close) == (
         100, 110, 100, 110,
     )
-    candle_5m = next(
-        c for c in final
-        if c.timeframe == "5m"
-        and c.timestamp == datetime(2026, 12, 3, 3, 50, tzinfo=UTC)
-    )
-    assert (candle_5m.open, candle_5m.high, candle_5m.low, candle_5m.close) == (
-        103, 110, 103, 110,
-    )
+    assert {
+        (c.timeframe, c.timestamp) for c in final
+    } == {
+        ("1m", datetime(2026, 12, 3, 4, 14, tzinfo=UTC)),
+        ("5m", datetime(2026, 12, 3, 3, 55, tzinfo=UTC)),
+        ("15m", datetime(2026, 12, 3, 3, 45, tzinfo=UTC)),
+    }
 
 
 def test_fresh_builder_does_not_restore_an_unfinished_bar_after_restart():
