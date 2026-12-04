@@ -55,7 +55,7 @@ def test_replay_closes_all_timeframes_at_their_exact_session_boundaries():
     assert {
         (c.timeframe, c.timestamp) for c in final
     } == {
-        ("1m", datetime(2026, 12, 3, 4, 14, tzinfo=UTC)),
+        ("1m", datetime(2026, 12, 3, 3, 59, tzinfo=UTC)),
         ("5m", datetime(2026, 12, 3, 3, 55, tzinfo=UTC)),
         ("15m", datetime(2026, 12, 3, 3, 45, tzinfo=UTC)),
     }
