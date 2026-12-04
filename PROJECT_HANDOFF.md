@@ -377,3 +377,13 @@ Paste this message in the new chat:
 - New tests cover session anchoring, 1m/5m/15m OHLC, empty-interval handling, late/duplicate timestamps, invalid LTP, session close, deterministic replay, nullable volume migration and runtime persistence.
 - GitHub Actions run #200 completed successfully for PR-head commit `06512b853f47116e3b4f1a85fb4adead879bee88`: Ruff passed and pytest reported **71 passed in 0.46s**. Re-check CI if any further code commit is added.
 - Paper-only/read-only boundary unchanged. No broker order APIs or strategy activation were introduced.
+
+
+### 2026-12-04 — Candle replay and persistence restart audit
+- Added `tests/test_candle_replay_audit.py` to cover exact 1m/5m/15m session-boundary replay, OHLC aggregation, pre-open/post-close events, and SQLite completed-candle persistence after close/reopen.
+- The boundary fixture confirms that a tick at a new interval boundary belongs to the new interval, not the interval that just ended. Sparse intervals remain absent; no synthetic bars are created.
+- Explicitly tested current restart behavior: a fresh `CandleBuilder` does not restore an unfinished in-memory candle. Completed candles already written to SQLite survive store close/reopen. Active-candle crash recovery remains unimplemented and must not be described as supported.
+- GitHub Actions run #210 completed successfully on commit `551e649f3f95cea73e2e3dc35df9ce664e37d183`: Ruff passed and **75 tests passed in 0.43s**.
+- Run #208 exposed an incorrect expected OHLC value in the new test fixture; the fixture was corrected to match the implementation's boundary semantics, then run #210 passed. No production candle/runtime code changed in this audit.
+- Draft PR #5 remains open and unmerged. The user must review/approve before merging.
+- Paper-only/read-only boundary unchanged. No strategy worker activation, broker order API, or live execution was added.
