@@ -44,7 +44,7 @@ def test_replay_closes_all_timeframes_at_their_exact_session_boundaries():
     )
     assert (
         five_minute.open, five_minute.high, five_minute.low, five_minute.close
-    ) == (103, 110, 103, 110)
+    ) == (103, 103, 103, 103)
 
     final = builder.on_event(ltp("at-15m", "09:30:00", 108))
     candle_15m = next(c for c in final if c.timeframe == "15m")
@@ -59,6 +59,9 @@ def test_replay_closes_all_timeframes_at_their_exact_session_boundaries():
         ("5m", datetime(2026, 12, 3, 3, 55, tzinfo=UTC)),
         ("15m", datetime(2026, 12, 3, 3, 45, tzinfo=UTC)),
     }
+    assert (final[0].open, final[0].high, final[0].low, final[0].close) == (
+        110, 110, 110, 110,
+    )
 
 
 def test_fresh_builder_does_not_restore_an_unfinished_bar_after_restart():
