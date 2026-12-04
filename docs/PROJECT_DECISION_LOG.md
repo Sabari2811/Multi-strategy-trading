@@ -172,3 +172,12 @@ This log records user requirements, explicit decisions, implementation milestone
 - Limitations: no official holiday/special-session calendar, historical backfill, quote/Greeks alignment, indicator service, or active-candle restart recovery. Deterministic replay tests cover a fresh builder replaying the same ordered event sequence, not crash recovery.
 - Implementation branch: `feature/shared-candle-engine`, created from main after PR #4 merge commit `33721ac8a9138223ee06500be814b6b6fbc98039`. Draft PR #5 is open against main. GitHub Actions run #200 passed Ruff and all **71 tests** in 0.46s on PR-head code commit `06512b853f47116e3b4f1a85fb4adead879bee88`.
 - Paper-only/read-only boundary unchanged; no broker order APIs or strategy workers enabled by this milestone.
+
+
+### 2026-12-04 — Candle replay and persistence restart audit
+- Added replay tests for exact 1m/5m/15m boundaries, OHLC aggregation, sparse intervals, and pre-open/post-close handling.
+- Added persistence restart test: completed candles survive SQLite close/reopen.
+- Added an explicit regression/limitation test: a new in-memory CandleBuilder does not recover an unfinished candle from a prior process. This is expected under the current design; active-candle checkpoint/recovery remains future work. Do not silently synthesize or restore a partial bar.
+- CI run #210 passed Ruff and **75 tests in 0.43s** at code commit `551e649f3f95cea73e2e3dc35df9ce664e37d183`.
+- The initial audit fixture's expected 5m OHLC was corrected after CI demonstrated that a tick arriving after a bucket boundary cannot be included in the already-completed candle. The corrected boundary assertions pass.
+- No production code, strategy logic, or broker execution capability changed. PR #5 remains open/unmerged for user review.
