@@ -206,3 +206,11 @@ This log records user requirements, explicit decisions, implementation milestone
 - Implemented `nifty_engine.strategies.s01_contract`: nearest expiry on or after the session date; LONG buys CE, SHORT buys PE; ITM is judged against the snapshot's own underlying price; Delta must be strictly beyond 0.62. Among eligible strikes the one with |Delta| closest to 0.62 is chosen (Claude's default, flagged to the user), ties to the strike nearer spot.
 - Fail closed: snapshots taken before the confirmation candle closed, older than the configured maximum age, for another expiry, or without an underlying price select nothing. Missing, non-finite or out-of-range Delta or price excludes the strike. `max_snapshot_age` has no approved value.
 - The chain parser matches the adapter's existing fixture shape; the live Greeks schema still needs confirmation from a sanitized sample. Local run: Ruff passed, 174 tests passed.
+
+
+### 2026-12-10 — S01 option ATR tracking and paper position lifecycle
+- User decisions: option-chain snapshot max age 30 seconds; ATR stop multiplier 1.5 (user would like it to follow market conditions later; a regime rule will be proposed and approved before use); forced exit 15:10 IST.
+- Implemented `strategies.s01_atr`: `OptionATRBook` keeps ATR(14) per tracked option from completed 5m candles and only answers when warm and covering the confirmation interval; `option_instrument` maps a strike/side to its `NFO:` token and lot size from the validated master.
+- Implemented `strategies.s01_position`: single S01 position, 2 lots per trade, 3 filled trades per IST day, no entry while open or at/after 15:10, stop = entry - 1.5 x ATR, target = entry + 3 x stop distance, end-of-day exit at 15:10. Conservative fills: entry at ask plus slippage, stop at observed price, target at target, stop wins same-candle ties in replay.
+- Not yet decided: per-order fees (required config, no default), entry start time, cooldown after exit, S01 capital and per-trade risk cap. Not implemented: open-position restart recovery, persistence of trades, LTP-only fill fallback.
+- Local run: Ruff passed, 207 tests passed. Paper-only; no broker APIs.

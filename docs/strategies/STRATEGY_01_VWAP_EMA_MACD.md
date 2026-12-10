@@ -28,6 +28,11 @@
 - Expiry: the nearest weekly expiry on or after the session date (on an expiry day, that day's expiry).
 - Contract: ITM only with Delta > 0.62. Among eligible strikes, the one whose |Delta| is closest to 0.62 (least deep ITM) is chosen; ties go to the strike nearer spot. This tie-breaking default was chosen by Claude and can be changed.
 
+- Option-chain snapshot may be at most 30 seconds old after the confirmation candle closes.
+- Stop: 1.5 x ATR(14) of the option premium below entry, fixed for v1. The user wants the multiplier to adapt to market conditions later; a regime rule must be proposed, backtested and approved before it replaces the fixed value.
+- Target: 3 x the stop distance above entry.
+- Forced end-of-day exit at 15:10 IST; no entries at or after 15:10.
+
 ## Implemented conservative handling (setup detection, `nifty_engine.strategies.s01`)
 - No setup or confirmation until EMA(21) and MACD(12,26,9) are warm (34 completed 5m candles). Indicators carry across sessions.
 - A pending setup is cancelled at a new IST session.
@@ -37,10 +42,9 @@
 ## Contract selection and unresolved decisions
 - Global intended contract filter for Strategies 01–04 is ITM with Delta > 0.65; S01 uses 0.62 per the user decision above.
 - VWAP is calculated on NIFTY spot, but its exact role as a filter/gate (e.g. required price relationship) is still unresolved; do not invent a VWAP entry condition.
-- Maximum option-chain snapshot age after the confirmation candle closes (`max_snapshot_age`) has no approved value yet; tests use 30 seconds.
 - The option-chain Greeks schema and timestamp meaning must be confirmed from a sanitized live sample.
 - Select ATR stop multiplier only through documented out-of-sample testing; no multiplier is approved yet. ATR(14) is computed on selected option premium 5-minute candles.
-- Define time-of-day restrictions, cooldown, and end-of-day forced exit.
+- Define the entry start time, cooldown after an exit, per-order fees, and the S01 capital and per-trade risk cap.
 - VWAP data gap: the NIFTY index has no traded volume and LTP candles store volume as NULL, so spot session VWAP cannot be computed. The VWAP source (for example NIFTY futures volume) must be decided and verified from a real sample; until then the VWAP indicator reports not-ready.
 - Verify data fields and candle construction before coding.
 
@@ -65,3 +69,9 @@
 - 5-minute signal timeframe and VWAP/EMA/MACD periods recorded from prior strategy review.
 - Confirmation window fixed at 3 completed candles.
 - ATR multiplier and indicator input source remain intentionally unresolved; do not silently fill them.
+
+## Paper position conventions (`nifty_engine.strategies.s01_position`)
+- Entry buys at the ask of the first quote after the confirmation candle closed, plus configured slippage. No ask means no entry.
+- Live exits use the executable (bid) price: a stop fills at the observed price, so a gap fills worse than the stop; a target fills at the target level, never better.
+- Replay: if one candle touches both stop and target, the stop wins; a gap below the stop fills at the candle open; the candle holding the entry can trigger the stop but not the target.
+- A trade counts toward the 3-per-day limit once its entry fills. Restart recovery of an open position is not implemented yet.
