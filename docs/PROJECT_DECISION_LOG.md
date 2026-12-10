@@ -181,3 +181,13 @@ This log records user requirements, explicit decisions, implementation milestone
 - CI run #210 passed Ruff and **75 tests in 0.43s** at code commit `551e649f3f95cea73e2e3dc35df9ce664e37d183`.
 - The initial audit fixture's expected 5m OHLC was corrected after CI demonstrated that a tick arriving after a bucket boundary cannot be included in the already-completed candle. The corrected boundary assertions pass.
 - No production code, strategy logic, or broker execution capability changed. PR #5 remains open/unmerged for user review.
+
+
+### 2026-12-10 — S01 plan, user decisions, candle delivery and indicators
+- User priority: complete Strategy 01 build and testing first, then S02–S05 one at a time. S01 plan (8 steps, data blockers, open decisions) is kept in the project's S01 plan document.
+- User decisions for S01: ITM only with Delta > 0.62 (CE > +0.62, PE |Delta| > 0.62; S01-specific, replaces 0.65 for S01); 2 lots per trade; max 3 trades/day; no new trade until the open position closes. Still open: VWAP volume source and role, ATR multiplier, expiry and strike choice, reset/repeated-cross semantics, entry window, cooldown, EOD exit.
+- Data finding: NIFTY index LTP candles have no volume, so spot session VWAP is not computable. `SessionVWAP` returns not-ready whenever volume is unknown; nothing is fabricated.
+- Implemented completed-candle delivery: the runtime persists each completed candle, then publishes it to every worker before the tick that closed it. Forming candles are never published. `Strategy.on_candle` is an optional hook; `StrategyWorker` ignores and counts repeated or older (instrument, timeframe, start) candle keys.
+- Implemented `nifty_engine.indicators`: SMA-seeded EMA, MACD(12,26,9), Wilder ATR(14), session VWAP (IST session reset, fail closed on unknown volume) and a sign-change cross detector. All return None until warm; MACD(12,26,9) is ready on the 34th completed candle.
+- Tests: hand-computed fixtures plus an independent whole-series MACD reference; candle delivery ordering, persistence-before-delivery, isolation and duplicate handling. Local run: Ruff passed, 113 tests passed.
+- No strategy is enabled. Paper-only boundary unchanged.

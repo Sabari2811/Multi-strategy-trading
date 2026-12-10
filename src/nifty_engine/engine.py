@@ -4,8 +4,8 @@ import asyncio
 from collections.abc import Awaitable, Callable, Iterable
 from copy import deepcopy
 
-from nifty_engine.models import MarketEvent, StrategySignal
-from nifty_engine.strategy import StrategyWorker
+from nifty_engine.models import StrategySignal
+from nifty_engine.strategy import StrategyWorker, WorkItem
 
 SignalHandler = Callable[[StrategySignal], Awaitable[None] | None]
 
@@ -25,7 +25,7 @@ class ParallelStrategyEngine:
 
         self._workers = worker_list
         self._queues = {
-            worker.strategy.strategy_id: asyncio.Queue[MarketEvent | None](maxsize=queue_size)
+            worker.strategy.strategy_id: asyncio.Queue[WorkItem | None](maxsize=queue_size)
             for worker in worker_list
         }
         self._publish_lock = asyncio.Lock()
@@ -41,8 +41,8 @@ class ParallelStrategyEngine:
     def strategy_ids(self) -> tuple[str, ...]:
         return tuple(self._queues)
 
-    async def publish(self, event: MarketEvent) -> None:
-        """Atomically enqueue a private event copy for every worker.
+    async def publish(self, event: WorkItem) -> None:
+        """Atomically enqueue a private copy of a tick or completed candle for every worker.
 
         If any queue is full, wait until every worker has capacity. No worker
         receives the event while another worker is still waiting for capacity.
@@ -163,7 +163,7 @@ class ParallelStrategyEngine:
     async def _consume(
         self,
         worker: StrategyWorker,
-        queue: asyncio.Queue[MarketEvent | None],
+        queue: asyncio.Queue[WorkItem | None],
         on_signal: SignalHandler | None,
     ) -> None:
         while True:
@@ -204,7 +204,7 @@ class ParallelStrategyEngine:
                     task.cancel()
             await asyncio.gather(join_task, failure_task, return_exceptions=True)
 
-    async def process_once(self, event: MarketEvent) -> dict[str, object]:
+    async def process_once(self, event: WorkItem) -> dict[str, object]:
         """Deterministic replay/test helper; each strategy is evaluated independently."""
         results: dict[str, object] = {}
         for worker in self._workers:

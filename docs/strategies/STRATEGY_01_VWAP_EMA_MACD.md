@@ -1,6 +1,6 @@
 # Strategy 01 — VWAP + EMA + MACD
 
-**Status:** Specification captured; implementation not started.  
+**Status:** Specification captured; shared prerequisites (candle delivery, indicators) in progress.  
 **Instrument universe:** NIFTY options only.  
 **Execution:** Paper simulator only.
 
@@ -17,13 +17,20 @@
 - Exit: initial stop or target only, unless a later approved change is recorded.
 - Initial position limit: one open position for this strategy.
 
+## User decisions (2026-12-10)
+- Contract filter for S01: ITM only with CE Delta > +0.62 and PE absolute Delta > 0.62. This S01-specific threshold replaces the 0.65 global value for S01 only.
+- Quantity: 2 lots per trade.
+- Maximum 3 trades per day.
+- One position at a time: no new S01 entry until the open S01 position has closed.
+
 ## Contract selection and unresolved decisions
-- Global intended contract filter for Strategies 01–04: ITM only; CE Delta > +0.65, PE absolute Delta > 0.65.
+- Global intended contract filter for Strategies 01–04 is ITM with Delta > 0.65; S01 uses 0.62 per the user decision above.
 - VWAP is calculated on NIFTY spot, but its exact role as a filter/gate (e.g. required price relationship) is still unresolved; do not invent a VWAP entry condition.
 - Confirm expiry selection and strike selection within the eligible ITM/Delta set.
 - Select ATR stop multiplier only through documented out-of-sample testing; no multiplier is approved yet. ATR(14) is computed on selected option premium 5-minute candles.
 - Define crossover reset semantics for an opposite EMA cross during a pending setup, repeated MACD crosses, and duplicate candle delivery.
-- Define quantity sizing, max trades/day, time-of-day restrictions, cooldown, and end-of-day forced exit.
+- Define time-of-day restrictions, cooldown, and end-of-day forced exit.
+- VWAP data gap: the NIFTY index has no traded volume and LTP candles store volume as NULL, so spot session VWAP cannot be computed. The VWAP source (for example NIFTY futures volume) must be decided and verified from a real sample; until then the VWAP indicator reports not-ready.
 - Verify data fields and candle construction before coding.
 
 ## Implementation and validation plan
