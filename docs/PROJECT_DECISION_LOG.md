@@ -229,3 +229,10 @@ This log records user requirements, explicit decisions, implementation milestone
 - Implemented the per-trade loss cap (stop distance x quantity + entry and exit fees > INR 4,000 => skip) and `strategies.s01_config` holding every approved value, with a test that pins them.
 - User asked for an OI, market regime and direction filter. A concrete proposal (ADX(14) on spot 15m with 20/25 bands mapping to no trade / 1:2 / 1:3; spot above a rising 15m EMA(21); put vs call OI change within ATM +/- 5 strikes plus PCR >= 1.0) is in the S01 plan document, awaiting approval. Not coded.
 - Local run: Ruff passed, 227 tests passed.
+
+
+### 2026-12-10 — S01 regime, direction and OI filter
+- User approved the proposed filter: ADX(14) on spot 15m with bands 20/25 (no trade / 1:2 / 1:3); direction from spot 15m close vs a rising or falling EMA(21); OI change since the session baseline within ATM +/- 5 strikes plus PCR (OI) 1.0, mirrored for shorts.
+- Implemented Wilder `ADX` in `indicators` (ready on the 28th candle; checked against an independent whole-series reference) and `strategies.s01_filter.S01EntryFilter`, wired into `S01Strategy`. The filter result sets each trade's reward-to-risk.
+- Conservative choices: 15m candle must end at or before the confirmation close and within 15 minutes of it; OI baseline only from a snapshot received by 09:20 IST, otherwise no trades that day; missing OI on any window strike fails the gate. The chain `oi` field name is assumed until a live sample confirms it.
+- Local run: Ruff passed, 252 tests passed.

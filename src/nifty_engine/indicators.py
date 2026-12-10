@@ -219,3 +219,77 @@ class CrossDetector:
         if previous == 0 or previous == side:
             return 0
         return side
+
+
+class ADX:
+    """Wilder's ADX(n) on completed candles of one series.
+
+    From the second candle: +DM, -DM and true range. Their Wilder sums are
+    seeded with the plain sum of the first n values, then
+    ``sum = sum - sum / n + value``. ``DI = 100 * DM_sum / TR_sum``;
+    ``DX = 100 * |+DI - -DI| / (+DI + -DI)`` (0 when both are 0). ADX is the
+    mean of the first n DX values, then Wilder-smoothed. For n = 14 it is ready
+    on the 28th candle.
+    """
+
+    def __init__(self, period: int = 14) -> None:
+        self.period = _period(period)
+        self._sequence = _CandleSequence()
+        self._previous: Candle | None = None
+        self._seed: list[tuple[float, float, float]] = []
+        self._sums: tuple[float, float, float] | None = None  # +DM, -DM, TR
+        self._dx_seed: list[float] = []
+        self.plus_di: float | None = None
+        self.minus_di: float | None = None
+        self.value: float | None = None
+
+    @property
+    def ready(self) -> bool:
+        return self.value is not None
+
+    def update(self, candle: Candle) -> float | None:
+        self._sequence.check(candle)
+        previous, self._previous = self._previous, candle
+        if previous is None:
+            return None
+
+        up = candle.high - previous.high
+        down = previous.low - candle.low
+        plus_dm = up if up > down and up > 0 else 0.0
+        minus_dm = down if down > up and down > 0 else 0.0
+        true_range = max(
+            candle.high - candle.low,
+            abs(candle.high - previous.close),
+            abs(candle.low - previous.close),
+        )
+
+        n = self.period
+        if self._sums is None:
+            self._seed.append((plus_dm, minus_dm, true_range))
+            if len(self._seed) < n:
+                return None
+            self._sums = tuple(sum(values) for values in zip(*self._seed, strict=True))
+            self._seed.clear()
+        else:
+            self._sums = tuple(
+                total - total / n + value
+                for total, value in zip(self._sums, (plus_dm, minus_dm, true_range), strict=True)
+            )
+
+        plus_sum, minus_sum, tr_sum = self._sums
+        if tr_sum <= 0:
+            self.plus_di = self.minus_di = 0.0
+        else:
+            self.plus_di = 100 * plus_sum / tr_sum
+            self.minus_di = 100 * minus_sum / tr_sum
+        di_total = self.plus_di + self.minus_di
+        dx = 0.0 if di_total == 0 else 100 * abs(self.plus_di - self.minus_di) / di_total
+
+        if self.value is None:
+            self._dx_seed.append(dx)
+            if len(self._dx_seed) == n:
+                self.value = sum(self._dx_seed) / n
+                self._dx_seed.clear()
+        else:
+            self.value = (self.value * (n - 1) + dx) / n
+        return self.value

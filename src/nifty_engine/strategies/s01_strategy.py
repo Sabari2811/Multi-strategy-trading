@@ -8,6 +8,7 @@ explicit step.
 Inputs (all read-only, all fail closed when missing or late):
 
 * Completed NIFTY spot 5m candles -> setup detection.
+* Completed NIFTY spot 15m candles -> regime (ADX) and direction (EMA) filter.
 * Completed option 5m candles -> ATR(14) per option (and exits when
   ``exit_source="candles"``, the replay path).
 * ``MarketEvent`` with payload ``{"kind": "option_chain", "expiries": [...],
@@ -18,7 +19,10 @@ Inputs (all read-only, all fail closed when missing or late):
 The chain and quote producers are not built yet: the live feed is LTP only,
 and the chain Greeks schema still needs a sanitized live sample.
 
-After a setup confirms, the chain snapshot and the entry quote must both
+Every chain snapshot also feeds the OI baseline. When a setup confirms, the
+first chain snapshot after the close runs the approved regime, direction and
+OI filter, which also sets the trade's reward-to-risk (1:2 or 1:3). The chain
+snapshot and the entry quote must both
 arrive within ``max_snapshot_age`` of the confirmation candle's close;
 otherwise the entry is skipped and logged.
 """
@@ -36,11 +40,13 @@ from nifty_engine.models import Candle, MarketEvent, StrategySignal
 from nifty_engine.strategies.s01 import Direction, S01EventKind, S01SignalEngine
 from nifty_engine.strategies.s01_atr import ATRUnavailable, OptionATRBook, option_instrument
 from nifty_engine.strategies.s01_contract import (
+    ChainSnapshot,
     S01ContractConfig,
     SelectionReason,
     parse_chain,
     select_contract,
 )
+from nifty_engine.strategies.s01_filter import S01EntryFilter
 from nifty_engine.strategies.s01_position import EntryRejection, PaperTrade, S01PaperPosition
 from nifty_engine.strategy import Strategy
 
@@ -66,6 +72,7 @@ class _PendingEntry:
     instrument: str | None = None
     lot_size: int | None = None
     atr: float | None = None
+    reward_to_risk: float | None = None
 
 
 def candle_end(candle: Candle) -> datetime:
@@ -79,6 +86,7 @@ class S01Strategy(Strategy):
     position: S01PaperPosition
     contracts_for_expiry: Callable[[date], list[dict[str, str]]]
     exit_source: ExitSource
+    entry_filter: S01EntryFilter
     strategy_id: str = "S01"
     atr_book: OptionATRBook = field(default_factory=OptionATRBook)
     audit: list[AuditRecord] = field(default_factory=list)
@@ -90,6 +98,9 @@ class S01Strategy(Strategy):
         arrived = candle_end(candle)
         self._expire_pending(arrived)
         if candle.instrument == self.signals.config.spot_instrument:
+            if candle.timeframe == "15m":
+                self.entry_filter.on_candle(candle)
+                return None
             for event in self.signals.on_candle(candle):
                 self._log(arrived, event.kind.value, direction=event.direction.value)
                 if event.kind is S01EventKind.CONFIRMED:
@@ -126,12 +137,31 @@ class S01Strategy(Strategy):
 
     def _on_chain(self, event: MarketEvent) -> None:
         pending = self._pending
+        try:
+            snapshot = parse_chain(event.payload.get("data") or {}, event.timestamp)
+        except (TypeError, ValueError) as exc:
+            if pending is not None and pending.instrument is None:
+                self._skip(event.timestamp, "CHAIN_INVALID", error=str(exc))
+            else:
+                self._log(event.timestamp, "CHAIN_INVALID", error=str(exc))
+            return
+        self.entry_filter.on_chain(snapshot)
         if pending is None or pending.instrument is not None:
             return
         if event.timestamp < pending.closed_at:
             return
+        self._select(pending, event, snapshot)
+
+    def _select(self, pending: _PendingEntry, event: MarketEvent, snapshot: ChainSnapshot) -> None:
+        gate = self.entry_filter.evaluate(pending.direction, pending.closed_at, snapshot)
+        if not gate.passed:
+            self._skip(
+                event.timestamp, f"FILTER_{gate.reason.value}",
+                adx=gate.adx, close=gate.close, ema=gate.ema, pcr=gate.pcr,
+                put_oi_added=gate.put_oi_added, call_oi_added=gate.call_oi_added,
+            )
+            return
         try:
-            snapshot = parse_chain(event.payload.get("data") or {}, event.timestamp)
             expiries = list(event.payload.get("expiries") or [])
             result = select_contract(
                 self.contract_config, pending.direction, pending.closed_at, expiries, snapshot
@@ -154,6 +184,12 @@ class S01Strategy(Strategy):
             return
         pending.instrument, pending.lot_size, pending.atr = (
             instrument.token, instrument.lot_size, atr,
+        )
+        pending.reward_to_risk = gate.reward_to_risk
+        self._log(
+            event.timestamp, "FILTER_PASSED", adx=gate.adx, pcr=gate.pcr,
+            put_oi_added=gate.put_oi_added, call_oi_added=gate.call_oi_added,
+            reward_to_risk=gate.reward_to_risk,
         )
         self._log(
             event.timestamp, "CONTRACT_SELECTED",
@@ -180,6 +216,7 @@ class S01Strategy(Strategy):
                 atr=pending.atr,
                 confirmation_closed_at=pending.closed_at,
                 quote=quote,
+                reward_to_risk=pending.reward_to_risk,
             )
             if isinstance(result, EntryRejection):
                 self._skip(event.timestamp, result.value)

@@ -143,8 +143,16 @@ class S01PaperPosition:
         atr: float,
         confirmation_closed_at: datetime,
         quote: SimulatedQuote,
+        reward_to_risk: float | None = None,
     ) -> PaperTrade | EntryRejection:
-        """Simulate an entry, or return why none was taken."""
+        """Simulate an entry, or return why none was taken.
+
+        ``reward_to_risk`` overrides the configured value for this trade (the
+        entry filter picks 1:2 or 1:3 from the regime).
+        """
+        rr = self.config.reward_to_risk if reward_to_risk is None else reward_to_risk
+        if not isfinite(rr) or rr <= 0:
+            raise ValueError("reward_to_risk must be positive")
         rejection = self._entry_rejection(atr, confirmation_closed_at, quote)
         if rejection is None:
             quantity = self.config.lots_per_trade * lot_size
@@ -176,7 +184,7 @@ class S01PaperPosition:
                     entry_price=fill.fill_price,
                     atr=atr,
                     stop=stop,
-                    target=fill.fill_price + self.config.reward_to_risk * stop_distance,
+                    target=fill.fill_price + rr * stop_distance,
                     fees_inr=self.config.fees_per_order_inr,
                 )
                 day = quote.timestamp.astimezone(IST).date()

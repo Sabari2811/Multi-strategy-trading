@@ -46,6 +46,7 @@ class OptionQuote:
     option_type: OptionType
     delta: float | None
     last_price: float | None
+    oi: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,7 +128,12 @@ def parse_chain(data: dict[str, Any], received_at: datetime) -> ChainSnapshot:
                 continue
             greeks = side.get("greeks")
             delta = _number(greeks.get("delta")) if isinstance(greeks, dict) else None
-            quotes.append(OptionQuote(strike, option_type, delta, _number(side.get("last_price"))))
+            oi = _number(side.get("oi"))
+            if oi is not None and oi < 0:
+                oi = None
+            quotes.append(
+                OptionQuote(strike, option_type, delta, _number(side.get("last_price")), oi)
+            )
     return ChainSnapshot(
         expiry=expiry,
         underlying_price=_number(data.get("underlying_ltp")),

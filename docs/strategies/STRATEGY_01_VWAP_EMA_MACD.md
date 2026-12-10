@@ -36,7 +36,11 @@
 - Earliest entry: 09:30 IST.
 - Cooldown: 5 minutes after an exit before a new entry.
 - Paper capital: INR 2,00,000. Maximum planned loss per trade: INR 4,000 (2%), counting the stop distance on 2 lots plus entry and exit fees; a setup over the cap is skipped.
-- Reward-to-risk must stay between 1:2 and 1:3; v1 uses 1:3 until the regime filter is approved.
+- Reward-to-risk must stay between 1:2 and 1:3; the regime filter picks it per trade.
+- Entry filter (approved 2026-12-10), all three must agree:
+  - Regime: ADX(14) on spot 15m. Below 20 no trade; 20 to 25 trade at 1:2; 25 or more trade at 1:3.
+  - Direction: LONG needs spot 15m close above a rising EMA(21); SHORT needs close below a falling EMA(21).
+  - OI: within ATM +/- 5 strikes, LONG needs put OI added since the session baseline to exceed call OI added and PCR (OI) >= 1.0; SHORT needs call OI added to exceed put OI added and PCR <= 1.0.
 - Approved values live in `nifty_engine.strategies.s01_config`.
 
 ## Implemented conservative handling (setup detection, `nifty_engine.strategies.s01`)
@@ -44,13 +48,14 @@
 - A pending setup is cancelled at a new IST session.
 - A missing 5m interval inside a session cancels a pending setup, and crosses on the candle after the gap are not acted on.
 - Duplicate or older spot candles are rejected.
+- Filter: uses the newest spot 15m candle ending at or before the confirmation close, no more than 15 minutes old. The OI baseline is the first chain snapshot of the session received by 09:20 IST; without it the OI gate fails all day. All 11 strikes need CE and PE OI in both snapshots.
 
 ## Contract selection and unresolved decisions
 - Global intended contract filter for Strategies 01–04 is ITM with Delta > 0.65; S01 uses 0.62 per the user decision above.
 - VWAP is calculated on NIFTY spot, but its exact role as a filter/gate (e.g. required price relationship) is still unresolved; do not invent a VWAP entry condition.
 - The option-chain Greeks schema and timestamp meaning must be confirmed from a sanitized live sample.
 - Select ATR stop multiplier only through documented out-of-sample testing; no multiplier is approved yet. ATR(14) is computed on selected option premium 5-minute candles.
-- Proposed, not approved: regime (ADX 15m), direction (15m EMA 21) and OI (change in OI / PCR) entry filter, which would also choose 1:2 or 1:3. The OI fields need a live sample.
+- OI field name (`oi`) in the option chain is assumed and must be confirmed from a sanitized live sample.
 - VWAP data gap: the NIFTY index has no traded volume and LTP candles store volume as NULL, so spot session VWAP cannot be computed. The VWAP source (for example NIFTY futures volume) must be decided and verified from a real sample; until then the VWAP indicator reports not-ready.
 - Verify data fields and candle construction before coding.
 

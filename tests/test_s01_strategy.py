@@ -17,6 +17,7 @@ from nifty_engine.strategies.s01 import (
     S01SignalEngine,
 )
 from nifty_engine.strategies.s01_contract import S01ContractConfig
+from nifty_engine.strategies.s01_filter import FilterReason, FilterResult
 from nifty_engine.strategies.s01_position import S01PaperPosition, S01PositionConfig
 from nifty_engine.strategies.s01_strategy import ExitSource, S01Strategy
 
@@ -59,13 +60,31 @@ def position_config(**overrides):
     return S01PositionConfig(**values)
 
 
-def make_strategy(signals=None, exit_source=ExitSource.QUOTES):
+class PassFilter:
+    """Filter stub: always passes with the given reward-to-risk."""
+
+    def __init__(self, rr=3.0, reason=FilterReason.PASSED):
+        self.rr, self.reason, self.candles, self.chains = rr, reason, 0, 0
+
+    def on_candle(self, candle):
+        self.candles += 1
+
+    def on_chain(self, snapshot):
+        self.chains += 1
+
+    def evaluate(self, direction, closed_at, snapshot):
+        rr = self.rr if self.reason is FilterReason.PASSED else None
+        return FilterResult(self.reason, rr, adx=30.0)
+
+
+def make_strategy(signals=None, exit_source=ExitSource.QUOTES, entry_filter=None):
     return S01Strategy(
         signals=signals or StubSignals(CONFIRM_START),
         contract_config=S01ContractConfig(0.62, timedelta(seconds=30)),
         position=S01PaperPosition(position_config(), PaperExecutionEngine(0.0)),
         contracts_for_expiry=lambda expiry: MASTER if expiry == date(2026, 12, 8) else [],
         exit_source=exit_source,
+        entry_filter=entry_filter or PassFilter(),
     )
 
 
@@ -123,12 +142,12 @@ def test_confirmed_setup_selects_contract_and_fills_then_hits_target():
     ]
     replay(s, items)
     assert kinds(s) == [
-        ("CONFIRMED", None), ("CONTRACT_SELECTED", None),
+        ("CONFIRMED", None), ("FILTER_PASSED", None), ("CONTRACT_SELECTED", None),
         ("ENTRY_FILLED", None), ("EXIT_TARGET", None),
     ]
-    fill = s.audit[2].detail
+    fill = s.audit[3].detail
     assert (fill["quantity"], fill["price"], fill["stop"], fill["target"]) == (130, 200, 194, 218)
-    exit_ = s.audit[3].detail
+    exit_ = s.audit[4].detail
     assert exit_["price"] == 218
     assert exit_["net_pnl_inr"] == pytest.approx(18 * 130 - 40)
 
@@ -256,3 +275,30 @@ def test_full_engine_replay_is_deterministic():
     assert any(kind == "CONFIRMED" for _, kind, _ in first)
     # No chain or quotes were supplied, so every confirmation is skipped, never filled.
     assert not any(kind == "ENTRY_FILLED" for _, kind, _ in first)
+
+
+def test_filter_rejection_skips_entry_with_reason():
+    s = make_strategy(entry_filter=PassFilter(reason=FilterReason.REGIME_RANGE))
+    replay(s, base_items() + [chain_event(CLOSED + timedelta(seconds=5))])
+    assert kinds(s)[-1] == ("ENTRY_SKIPPED", "FILTER_REGIME_RANGE")
+    assert s.position.open_trade is None
+
+
+def test_weak_trend_uses_one_to_two_target():
+    s = make_strategy(entry_filter=PassFilter(rr=2.0))
+    replay(s, base_items() + [
+        chain_event(CLOSED + timedelta(seconds=5)),
+        quote_event(CLOSED + timedelta(seconds=8), 199, 200),
+    ])
+    fill = s.audit[-1].detail
+    assert (fill["stop"], fill["target"]) == (194, 212)  # 200 + 2 * 6
+
+
+def test_spot_15m_candles_go_to_filter_and_every_chain_feeds_baseline():
+    f = PassFilter()
+    s = make_strategy(entry_filter=f)
+    replay(s, [
+        Candle(SPOT, "15m", DAY, 1, 1, 1, 1),
+        chain_event(DAY + timedelta(minutes=16)),
+    ])
+    assert (f.candles, f.chains) == (1, 1)
