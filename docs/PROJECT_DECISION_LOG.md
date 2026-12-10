@@ -191,3 +191,11 @@ This log records user requirements, explicit decisions, implementation milestone
 - Implemented `nifty_engine.indicators`: SMA-seeded EMA, MACD(12,26,9), Wilder ATR(14), session VWAP (IST session reset, fail closed on unknown volume) and a sign-change cross detector. All return None until warm; MACD(12,26,9) is ready on the 34th completed candle.
 - Tests: hand-computed fixtures plus an independent whole-series MACD reference; candle delivery ordering, persistence-before-delivery, isolation and duplicate handling. Local run: Ruff passed, 113 tests passed.
 - No strategy is enabled. Paper-only boundary unchanged.
+
+
+### 2026-12-10 — PR #5 and PR #6 merged; S01 setup detection
+- User approved both PRs. PR #5 (shared candle engine) merged to main, then PR #6 (completed-candle delivery and indicators) was retargeted to main and merged. PR #6's CI run applied unchanged: main after PR #5 had the identical tree PR #6 was tested against.
+- User accepted the step-3 suggestions: an opposite EMA cross cancels a pending setup and starts a new one in the new direction; a same-candle MACD cross does not confirm. VWAP is out of the v1 signal.
+- Implemented `nifty_engine.strategies.s01`: a pure `S01SetupTracker` state machine and an `S01SignalEngine` that feeds completed NIFTY spot 5m candles through EMA(9/21) and MACD(12,26,9). Conservative choices: pending setups cancel at session change and on a missing 5m interval; crosses on the candle after a gap are ignored; duplicate or older candles are rejected.
+- Tests cover every cross-order permutation, confirmation on candles 1–3, expiry at candle 3, same-candle MACD, opposite cross restart, repeated MACD crosses, gap and session cancels, and an independent whole-series cross reference on multi-session random walks. Local run: Ruff passed, 145 tests passed.
+- Setup detection only: no contract selection, sizing, fills or runtime activation. Paper-only boundary unchanged.
