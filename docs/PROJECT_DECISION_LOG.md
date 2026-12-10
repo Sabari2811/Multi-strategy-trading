@@ -199,3 +199,10 @@ This log records user requirements, explicit decisions, implementation milestone
 - Implemented `nifty_engine.strategies.s01`: a pure `S01SetupTracker` state machine and an `S01SignalEngine` that feeds completed NIFTY spot 5m candles through EMA(9/21) and MACD(12,26,9). Conservative choices: pending setups cancel at session change and on a missing 5m interval; crosses on the candle after a gap are ignored; duplicate or older candles are rejected.
 - Tests cover every cross-order permutation, confirmation on candles 1–3, expiry at candle 3, same-candle MACD, opposite cross restart, repeated MACD crosses, gap and session cancels, and an independent whole-series cross reference on multi-session random walks. Local run: Ruff passed, 145 tests passed.
 - Setup detection only: no contract selection, sizing, fills or runtime activation. Paper-only boundary unchanged.
+
+
+### 2026-12-10 — S01 contract selection
+- User decision: S01 trades the nearest weekly expiry, ITM only with Delta > 0.62.
+- Implemented `nifty_engine.strategies.s01_contract`: nearest expiry on or after the session date; LONG buys CE, SHORT buys PE; ITM is judged against the snapshot's own underlying price; Delta must be strictly beyond 0.62. Among eligible strikes the one with |Delta| closest to 0.62 is chosen (Claude's default, flagged to the user), ties to the strike nearer spot.
+- Fail closed: snapshots taken before the confirmation candle closed, older than the configured maximum age, for another expiry, or without an underlying price select nothing. Missing, non-finite or out-of-range Delta or price excludes the strike. `max_snapshot_age` has no approved value.
+- The chain parser matches the adapter's existing fixture shape; the live Greeks schema still needs confirmation from a sanitized sample. Local run: Ruff passed, 174 tests passed.
