@@ -15,8 +15,8 @@ confirmation candle closed, pick at most one contract:
 Fail closed: a missing, non-finite or out-of-range Delta or price excludes
 that strike; a snapshot from before the candle closed, or older than the
 configured limit, or without an underlying price, selects nothing. Nothing is
-inferred. The parsed chain shape matches the existing read-only adapter's
-fixture and must be confirmed against a sanitized live sample.
+inferred. The parsed fields follow the INDstocks option-chain documentation;
+confirm them once against a sanitized live sample.
 """
 
 from dataclasses import dataclass
@@ -47,6 +47,9 @@ class OptionQuote:
     delta: float | None
     last_price: float | None
     oi: float | None = None
+    security_id: str | None = None
+    bid: float | None = None
+    ask: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +67,7 @@ class ContractChoice:
     option_type: OptionType
     delta: float
     last_price: float
+    security_id: str | None
     underlying_price: float
     snapshot_received_at: datetime
 
@@ -107,7 +111,13 @@ def _number(value: Any) -> float | None:
 
 
 def parse_chain(data: dict[str, Any], received_at: datetime) -> ChainSnapshot:
-    """Normalize the adapter's option-chain ``data`` without filling gaps."""
+    """Normalize an option-chain body (``expiry``, ``underlying_ltp``, ``strikes``).
+
+    Leg fields follow the INDstocks option-chain documentation: ``security_id``,
+    ``last_price``, ``oi``, ``top_bid_price``, ``top_ask_price`` and
+    ``greeks.delta``. The response has no timestamp, so ``received_at`` (local
+    receive time) is the snapshot time. Nothing missing is filled in.
+    """
     if received_at.tzinfo is None or received_at.utcoffset() is None:
         raise ValueError("received_at must be timezone-aware")
     expiry = date.fromisoformat(str(data.get("expiry")))
@@ -131,8 +141,18 @@ def parse_chain(data: dict[str, Any], received_at: datetime) -> ChainSnapshot:
             oi = _number(side.get("oi"))
             if oi is not None and oi < 0:
                 oi = None
+            security_id = str(side.get("security_id") or "").strip() or None
+            if security_id is not None and (":" in security_id or "_" in security_id):
+                security_id = None
+            bid = _number(side.get("top_bid_price"))
+            ask = _number(side.get("top_ask_price"))
+            if bid is None or ask is None or bid <= 0 or ask < bid:
+                bid = ask = None  # a missing, zero or crossed book is no quote
             quotes.append(
-                OptionQuote(strike, option_type, delta, _number(side.get("last_price")), oi)
+                OptionQuote(
+                    strike, option_type, delta, _number(side.get("last_price")), oi,
+                    security_id, bid, ask,
+                )
             )
     return ChainSnapshot(
         expiry=expiry,
@@ -190,6 +210,7 @@ def select_contract(
         option_type=option_type,
         delta=best.delta,
         last_price=best.last_price,
+        security_id=best.security_id,
         underlying_price=spot,
         snapshot_received_at=snapshot.received_at,
     )

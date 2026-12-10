@@ -55,7 +55,7 @@
 - VWAP is calculated on NIFTY spot, but its exact role as a filter/gate (e.g. required price relationship) is still unresolved; do not invent a VWAP entry condition.
 - The option-chain Greeks schema and timestamp meaning must be confirmed from a sanitized live sample.
 - Select ATR stop multiplier only through documented out-of-sample testing; no multiplier is approved yet. ATR(14) is computed on selected option premium 5-minute candles.
-- OI field name (`oi`) in the option chain is assumed and must be confirmed from a sanitized live sample.
+- Chain fields follow the INDstocks option-chain documentation (`security_id`, `oi`, `top_bid_price`, `top_ask_price`, `greeks.delta`); confirm once against a sanitized live run.
 - VWAP data gap: the NIFTY index has no traded volume and LTP candles store volume as NULL, so spot session VWAP cannot be computed. The VWAP source (for example NIFTY futures volume) must be decided and verified from a real sample; until then the VWAP indicator reports not-ready.
 - Verify data fields and candle construction before coding.
 
@@ -92,4 +92,12 @@
 - The chain snapshot and entry quote must both arrive within 30 seconds of the confirmation close, or the entry is skipped and logged.
 - Every setup, skip (with reason), contract choice, fill and exit is written to an in-memory audit list; persisting it to SQLite is still to do.
 - `replay` delivers candles at their interval end and events at their timestamp, rejects out-of-order input, and uses the live worker path. Same input gives the same audit log.
-- Not started anywhere yet: the live feed is LTP-only, so the chain and bid/ask producers S01 needs do not exist. Historical backtests are limited to the signal level until historical Greeks and quotes are available.
+- Historical backtests are limited to the signal level until historical Greeks and quotes are available.
+
+## Live paper run (`python main.py --paper-s01`)
+- Merges the option-chain poller (every `INDSTOCKS_POLL_INTERVAL_SECONDS`, default 2 s) with the LTP WebSocket for NIFTY spot and every leg in the first chain snapshot (`INDSTOCKS_STRIKE_COUNT`, default 20 strikes each side).
+- Entry fills at the selected leg's `top_ask_price` in the first chain snapshot after the confirmation close that has a valid book (within 30 s); exits use the held leg's `top_bid_price` from each later snapshot.
+- Stored completed candles warm up MACD, ADX/EMA and option ATR at start; setups seen during warm-up are discarded.
+- Every S01 decision is saved to the SQLite `strategy_audit` table and printed. Simulated fills only.
+- Storage note: every chain snapshot is persisted as a raw market event; at a 2 s poll this is roughly 300 MB a day. A 5 s poll cuts it to about 120 MB.
+- Slippage uses the existing paper default of 5 bps on top of the ask; no S01-specific value has been decided.

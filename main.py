@@ -214,6 +214,44 @@ async def check_market_stream(timeout_seconds: float = 20.0) -> int:
             await stream.aclose()
 
 
+async def run_paper_s01_live(max_events: int | None) -> int:
+    """Run Strategy 01 in PAPER mode on live read-only data; no orders are sent."""
+    from nifty_engine.paper_s01 import run_paper_s01
+    from nifty_engine.storage import SQLiteAuditStore
+
+    store = None
+    strategy = None
+    try:
+        provider = make_provider()
+        token = os.getenv("INDSTOCKS_ACCESS_TOKEN", "")
+
+        def price_stream(tokens: list[str]) -> IndstocksPriceWebSocket:
+            return IndstocksPriceWebSocket(
+                token,
+                tokens,
+                url=os.getenv("INDSTOCKS_WS_URL", "wss://ws-prices.indstocks.com/api/v1/ws/prices"),
+                max_age_seconds=float(os.getenv("INDSTOCKS_WS_MAX_AGE_SECONDS", "5")),
+            )
+
+        store = SQLiteAuditStore(os.getenv("DATABASE_PATH", "data/trading.sqlite3"))
+        async with provider:
+            strategy = await run_paper_s01(
+                provider, price_stream, store, max_events=max_events
+            )
+        return 0
+    except (IndstocksError, IndstocksWebSocketError, ValueError) as exc:
+        print(f"S01 PAPER RUN STOPPED: {exc}")
+        print("No order was sent; all S01 fills are simulated.")
+        return 1
+    finally:
+        if strategy is not None:
+            trades = strategy.position.closed_trades
+            pnl = sum(trade.net_pnl_inr or 0.0 for trade in trades)
+            print(f"S01 simulated trades closed: {len(trades)} | net P&L INR {pnl:.2f}")
+        if store is not None:
+            store.close()
+
+
 def main() -> int:
     load_dotenv()
     parser = argparse.ArgumentParser(description="NIFTY multi-strategy paper research engine")
@@ -238,6 +276,17 @@ def main() -> int:
         help="require fresh read-only LTP ticks for a verified NIFTY CE/PE pair",
     )
     parser.add_argument(
+        "--paper-s01",
+        action="store_true",
+        help="run Strategy 01 in PAPER mode on live read-only data (simulated fills only)",
+    )
+    parser.add_argument(
+        "--max-events",
+        type=int,
+        default=None,
+        help="stop --paper-s01 after this many market events (default: run until Ctrl+C)",
+    )
+    parser.add_argument(
         "--fno-stream-timeout",
         type=float,
         default=30.0,
@@ -256,9 +305,19 @@ def main() -> int:
     print("=" * 68)
     print("Execution : simulated only; broker order APIs are not implemented")
     print("Strategies: five isolated workers are planned; signal rules are still being built")
-    selected_checks = sum((args.check_data, args.check_fno, args.check_stream, args.check_fno_stream))
+    selected_checks = sum(
+        (args.check_data, args.check_fno, args.check_stream, args.check_fno_stream, args.paper_s01)
+    )
     if selected_checks > 1:
         parser.error("choose only one diagnostic check at a time")
+    if args.paper_s01:
+        if args.max_events is not None and args.max_events < 1:
+            parser.error("--max-events must be positive")
+        try:
+            return asyncio.run(run_paper_s01_live(args.max_events))
+        except KeyboardInterrupt:
+            print("S01 paper run stopped by user. No orders were sent.")
+            return 0
     if args.check_data:
         return asyncio.run(check_market_data())
     if args.check_fno:
@@ -276,6 +335,7 @@ def main() -> int:
     print(f"Market data: {'token configured' if token_present else 'not configured'}")
     print()
     print("SAFE IDLE: use --check-data, --check-fno, --check-stream, or --check-fno-stream for read-only diagnostics.")
+    print("Use --paper-s01 to run Strategy 01 in PAPER mode on live read-only data.")
     print("No strategies are running. No orders have been sent.")
     return 0
 

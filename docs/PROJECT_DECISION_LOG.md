@@ -236,3 +236,12 @@ This log records user requirements, explicit decisions, implementation milestone
 - Implemented Wilder `ADX` in `indicators` (ready on the 28th candle; checked against an independent whole-series reference) and `strategies.s01_filter.S01EntryFilter`, wired into `S01Strategy`. The filter result sets each trade's reward-to-risk.
 - Conservative choices: 15m candle must end at or before the confirmation close and within 15 minutes of it; OI baseline only from a snapshot received by 09:20 IST, otherwise no trades that day; missing OI on any window strike fails the gate. The chain `oi` field name is assumed until a live sample confirms it.
 - Local run: Ruff passed, 252 tests passed.
+
+
+### 2026-12-10 — S01 live paper data path
+- User asked to plan and implement live data for S01. The INDstocks option-chain docs show each leg carries `security_id`, `oi`, `previous_oi`, `top_bid_price`, `top_ask_price`, `iv` and `greeks.delta` with no timestamp; chain and quote APIs allow 5 requests/second. No access to the user's separate local repo was needed.
+- Chain poller events now carry `kind: option_chain` and the full expiry list, and use the nearest expiry on or after today (previously the first listed). `parse_chain` reads the documented fields; a missing, zero or crossed book is treated as no quote.
+- S01 takes delta, OI and the selected leg's top bid/ask from the chain snapshot: entry at the top ask of the first valid snapshot after the close (within 30 s), exits on the held leg's top bid. The chain `security_id` must match the instrument master.
+- Added `MergedMarketDataProvider` (bounded, propagates source failures, closes all sources), the `strategy_audit` SQLite table, S01 warm-up from stored candles with replay-safe duplicate handling, `nifty_engine.paper_s01.run_paper_s01`, and `python main.py --paper-s01 [--max-events N]`.
+- Known limits: chain snapshots persist at roughly 300 MB/day at a 2 s poll; slippage uses the existing 5 bps paper default; feed clocks differ (WebSocket provider time vs chain receive time); open positions are not recovered after a restart; not yet run against live data.
+- Local run: Ruff passed, 270 tests passed.
