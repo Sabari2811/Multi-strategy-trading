@@ -28,6 +28,8 @@ def config(**overrides):
         "atr_stop_multiplier": 1.5,
         "reward_to_risk": 3.0,
         "forced_exit_time": time(15, 10),
+        "earliest_entry_time": time(9, 30),
+        "cooldown": None,
         "fees_per_order_inr": 20.0,
     }
     values.update(overrides)
@@ -231,6 +233,8 @@ def test_replay_ignores_candles_before_entry_and_other_instruments():
         {"reward_to_risk": float("nan")},
         {"fees_per_order_inr": -1},
         {"forced_exit_time": time(15, 10, tzinfo=UTC)},
+        {"earliest_entry_time": time(15, 30)},
+        {"cooldown": timedelta(minutes=-1)},
     ],
 )
 def test_config_validation(overrides):
@@ -289,3 +293,27 @@ def test_option_instrument_fails_closed_on_no_or_duplicate_match():
         option_instrument(MASTER, 25_700, OptionType.CE)
     with pytest.raises(LookupError):
         option_instrument(MASTER + [MASTER[0]], 25_600, OptionType.CE)
+
+
+def test_entry_before_0930_ist_is_rejected():
+    early = datetime(2026, 12, 3, 3, 59, tzinfo=UTC)  # 09:29 IST
+    assert enter(position(), closed=early, q=quote(0, base=early)) is (
+        EntryRejection.BEFORE_ENTRY_START
+    )
+    at_start = datetime(2026, 12, 3, 4, 0, tzinfo=UTC)  # 09:30 IST
+    assert enter(position(), closed=at_start, q=quote(0, base=at_start)).quantity == 130
+
+
+def test_cooldown_blocks_entries_until_it_passes():
+    pos = position(cooldown=timedelta(minutes=10))
+    trade = enter(pos)
+    exit_time = trade.entry_time + timedelta(minutes=1)
+    pos.on_exit_price(exit_time, 180.0)
+    assert enter(pos, q=quote(base=exit_time, seconds_after=599)) is EntryRejection.COOLDOWN
+    assert enter(pos, q=quote(base=exit_time, seconds_after=600)).quantity == 130
+
+
+def test_trade_ids_are_deterministic():
+    first, second = enter(position()), enter(position())
+    assert first.trade_id == second.trade_id
+    assert first.trade_id.startswith("S01-NFO:42745-2026-12-03T10:30:02")

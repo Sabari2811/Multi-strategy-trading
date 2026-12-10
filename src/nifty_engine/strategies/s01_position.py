@@ -1,6 +1,7 @@
 """Strategy 01 single-position paper lifecycle (step 6). Simulated only.
 
-User decisions (2026-12-10): 2 lots per trade, at most 3 trades per IST day,
+User decisions (2026-12-10): 2 lots per trade, INR 20 fees per order,
+earliest entry 09:30 IST, at most 3 trades per IST day,
 no new trade while a position is open, stop = 1.5 x option ATR(14) below the
 entry premium, target = 3 x the stop distance above entry, forced exit at
 15:10 IST. S01 always buys an option (CE for LONG, PE for SHORT), so the
@@ -19,15 +20,16 @@ Price conventions (conservative):
 * The end-of-day exit fills at the first executable price at or after 15:10.
 
 A trade counts toward the daily limit once its entry fills; a rejected entry
-does not count. Entries at or after the forced-exit time are rejected.
+does not count. Entries before 09:30 IST (earliest_entry_time), at or after
+the forced-exit time, or inside the cooldown after the last exit (when a
+cooldown is configured) are rejected.
 Restart recovery of an open position is not implemented yet.
 """
 
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from enum import StrEnum
 from math import isfinite
-from uuid import uuid4
 
 from nifty_engine.execution import PaperExecutionEngine, SimulatedQuote
 from nifty_engine.indicators import IST
@@ -50,6 +52,8 @@ class EntryRejection(StrEnum):
     POSITION_OPEN = "POSITION_OPEN"
     DAILY_LIMIT = "DAILY_LIMIT"
     AFTER_EXIT_TIME = "AFTER_EXIT_TIME"
+    BEFORE_ENTRY_START = "BEFORE_ENTRY_START"
+    COOLDOWN = "COOLDOWN"
     QUOTE_BEFORE_SIGNAL = "QUOTE_BEFORE_SIGNAL"
     INVALID_ATR = "INVALID_ATR"
     STOP_NOT_POSITIVE = "STOP_NOT_POSITIVE"
@@ -62,6 +66,8 @@ class S01PositionConfig:
     atr_stop_multiplier: float
     reward_to_risk: float
     forced_exit_time: time
+    earliest_entry_time: time
+    cooldown: timedelta | None
     fees_per_order_inr: float
 
     def __post_init__(self) -> None:
@@ -73,8 +79,13 @@ class S01PositionConfig:
                 raise ValueError(f"{name} must be positive")
         if not isfinite(self.fees_per_order_inr) or self.fees_per_order_inr < 0:
             raise ValueError("fees_per_order_inr must be non-negative")
-        if self.forced_exit_time.tzinfo is not None:
-            raise ValueError("forced_exit_time is a naive IST wall-clock time")
+        for name in ("forced_exit_time", "earliest_entry_time"):
+            if getattr(self, name).tzinfo is not None:
+                raise ValueError(f"{name} is a naive IST wall-clock time")
+        if self.earliest_entry_time >= self.forced_exit_time:
+            raise ValueError("earliest_entry_time must be before forced_exit_time")
+        if self.cooldown is not None and self.cooldown < timedelta(0):
+            raise ValueError("cooldown cannot be negative")
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,7 +144,7 @@ class S01PaperPosition:
             quantity = self.config.lots_per_trade * lot_size
             signal = StrategySignal(
                 strategy_id=self.strategy_id,
-                signal_id=str(uuid4()),
+                signal_id=_trade_id(instrument, quote.timestamp),
                 timestamp=confirmation_closed_at,
                 action=SignalAction.ENTER,
                 reason=f"s01_{direction.value.lower()}_confirmed",
@@ -148,7 +159,7 @@ class S01PaperPosition:
                 rejection = EntryRejection.STOP_NOT_POSITIVE
             else:
                 trade = PaperTrade(
-                    trade_id=fill.fill_id,
+                    trade_id=signal.signal_id,
                     instrument=instrument,
                     direction=direction,
                     quantity=quantity,
@@ -173,8 +184,19 @@ class S01PaperPosition:
             return EntryRejection.POSITION_OPEN
         if quote.timestamp < confirmation_closed_at:
             return EntryRejection.QUOTE_BEFORE_SIGNAL
+        local_time = quote.timestamp.astimezone(IST).time()
+        if local_time < self.config.earliest_entry_time:
+            return EntryRejection.BEFORE_ENTRY_START
         if self._after_exit_time(quote.timestamp):
             return EntryRejection.AFTER_EXIT_TIME
+        last = self.closed_trades[-1] if self.closed_trades else None
+        if (
+            self.config.cooldown is not None
+            and last is not None
+            and last.exit_time is not None
+            and quote.timestamp < last.exit_time + self.config.cooldown
+        ):
+            return EntryRejection.COOLDOWN
         day = quote.timestamp.astimezone(IST).date()
         if self._trades_today.get(day, 0) >= self.config.max_trades_per_day:
             return EntryRejection.DAILY_LIMIT
@@ -229,3 +251,8 @@ class S01PaperPosition:
         self.open_trade = None
         self.closed_trades.append(closed)
         return closed
+
+
+def _trade_id(instrument: str, entry_time: datetime) -> str:
+    """Deterministic id so the same replay always produces the same trade log."""
+    return f"S01-{instrument}-{entry_time.astimezone(IST).isoformat()}"

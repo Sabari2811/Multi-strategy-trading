@@ -214,3 +214,11 @@ This log records user requirements, explicit decisions, implementation milestone
 - Implemented `strategies.s01_position`: single S01 position, 2 lots per trade, 3 filled trades per IST day, no entry while open or at/after 15:10, stop = entry - 1.5 x ATR, target = entry + 3 x stop distance, end-of-day exit at 15:10. Conservative fills: entry at ask plus slippage, stop at observed price, target at target, stop wins same-candle ties in replay.
 - Not yet decided: per-order fees (required config, no default), entry start time, cooldown after exit, S01 capital and per-trade risk cap. Not implemented: open-position restart recovery, persistence of trades, LTP-only fill fallback.
 - Local run: Ruff passed, 207 tests passed. Paper-only; no broker APIs.
+
+
+### 2026-12-10 — S01 worker, replay harness, entry start and fees
+- User decisions: INR 20 per order; earliest entry 09:30 IST. Cooldown after exit and S01 capital/max loss per trade remain open (`cooldown` is a required config value; `None` means no cooldown).
+- Implemented `strategies.s01_strategy.S01Strategy`, which joins setup detection, contract selection, option ATR, and the paper position inside the existing `StrategyWorker`. Chain snapshot and entry quote must arrive within 30 seconds of the confirmation close. All outcomes go to an audit list with reason codes. Trade ids are now deterministic.
+- Implemented `strategies.replay`: candles are delivered at interval end, events at their timestamp; out-of-order input is rejected; the live worker path is reused.
+- Limits: S01 is not registered or started anywhere. The `option_chain` and `quote` event producers do not exist (live feed is LTP-only), the audit log is not persisted, and open positions are not recovered after restart. Historical backtests cannot select contracts until historical Greeks and quotes exist.
+- Local run: Ruff passed, 224 tests passed.

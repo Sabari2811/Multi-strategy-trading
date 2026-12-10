@@ -1,0 +1,231 @@
+"""Strategy 01 worker: setup -> contract -> ATR -> paper entry -> exit.
+
+``S01Strategy`` plugs into the existing isolated ``StrategyWorker`` and is
+driven only by completed candles and read-only market events. It is not
+started by any command; enabling it in the paper runtime is a later,
+explicit step.
+
+Inputs (all read-only, all fail closed when missing or late):
+
+* Completed NIFTY spot 5m candles -> setup detection.
+* Completed option 5m candles -> ATR(14) per option (and exits when
+  ``exit_source="candles"``, the replay path).
+* ``MarketEvent`` with payload ``{"kind": "option_chain", "expiries": [...],
+  "data": {...}}``; the event timestamp is the snapshot receive time.
+* ``MarketEvent`` with payload ``{"kind": "quote", "bid": x, "ask": y}`` for
+  one option instrument (entries, and exits when ``exit_source="quotes"``).
+
+The chain and quote producers are not built yet: the live feed is LTP only,
+and the chain Greeks schema still needs a sanitized live sample.
+
+After a setup confirms, the chain snapshot and the entry quote must both
+arrive within ``max_snapshot_age`` of the confirmation candle's close;
+otherwise the entry is skipped and logged.
+"""
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from enum import StrEnum
+from math import isfinite
+from typing import Any
+
+from nifty_engine.candles import TIMEFRAMES
+from nifty_engine.execution import SimulatedQuote
+from nifty_engine.models import Candle, MarketEvent, StrategySignal
+from nifty_engine.strategies.s01 import Direction, S01EventKind, S01SignalEngine
+from nifty_engine.strategies.s01_atr import ATRUnavailable, OptionATRBook, option_instrument
+from nifty_engine.strategies.s01_contract import (
+    S01ContractConfig,
+    SelectionReason,
+    parse_chain,
+    select_contract,
+)
+from nifty_engine.strategies.s01_position import EntryRejection, PaperTrade, S01PaperPosition
+from nifty_engine.strategy import Strategy
+
+
+class ExitSource(StrEnum):
+    QUOTES = "quotes"
+    CANDLES = "candles"
+
+
+@dataclass(frozen=True, slots=True)
+class AuditRecord:
+    time: datetime
+    kind: str
+    detail: dict[str, Any]
+
+
+@dataclass(slots=True)
+class _PendingEntry:
+    direction: Direction
+    confirmation_start: datetime
+    closed_at: datetime
+    deadline: datetime
+    instrument: str | None = None
+    lot_size: int | None = None
+    atr: float | None = None
+
+
+def candle_end(candle: Candle) -> datetime:
+    return candle.timestamp + timedelta(minutes=TIMEFRAMES[candle.timeframe])
+
+
+@dataclass(slots=True)
+class S01Strategy(Strategy):
+    signals: S01SignalEngine
+    contract_config: S01ContractConfig
+    position: S01PaperPosition
+    contracts_for_expiry: Callable[[date], list[dict[str, str]]]
+    exit_source: ExitSource
+    strategy_id: str = "S01"
+    atr_book: OptionATRBook = field(default_factory=OptionATRBook)
+    audit: list[AuditRecord] = field(default_factory=list)
+    _pending: _PendingEntry | None = None
+
+    # ---------------------------------------------------------------- inputs
+
+    def on_candle(self, candle: Candle) -> StrategySignal | None:
+        arrived = candle_end(candle)
+        self._expire_pending(arrived)
+        if candle.instrument == self.signals.config.spot_instrument:
+            for event in self.signals.on_candle(candle):
+                self._log(arrived, event.kind.value, direction=event.direction.value)
+                if event.kind is S01EventKind.CONFIRMED:
+                    self._on_confirmed(event.direction, candle.timestamp, arrived)
+            return None
+        if candle.instrument.startswith("NFO:"):
+            self.atr_book.track(candle.instrument)
+            self.atr_book.on_candle(candle)
+            if self.exit_source is ExitSource.CANDLES:
+                self._record_exit(self.position.on_option_candle(candle, arrived))
+        return None
+
+    def on_market_event(self, event: MarketEvent) -> StrategySignal | None:
+        self._expire_pending(event.timestamp)
+        kind = event.payload.get("kind")
+        if kind == "option_chain":
+            self._on_chain(event)
+        elif kind == "quote":
+            self._on_quote(event)
+        return None
+
+    # ---------------------------------------------------------------- flow
+
+    def _on_confirmed(self, direction: Direction, start: datetime, closed_at: datetime) -> None:
+        if self.position.open_trade is not None:
+            self._skip(closed_at, EntryRejection.POSITION_OPEN.value)
+            return
+        self._pending = _PendingEntry(
+            direction=direction,
+            confirmation_start=start,
+            closed_at=closed_at,
+            deadline=closed_at + self.contract_config.max_snapshot_age,
+        )
+
+    def _on_chain(self, event: MarketEvent) -> None:
+        pending = self._pending
+        if pending is None or pending.instrument is not None:
+            return
+        if event.timestamp < pending.closed_at:
+            return
+        try:
+            snapshot = parse_chain(event.payload.get("data") or {}, event.timestamp)
+            expiries = list(event.payload.get("expiries") or [])
+            result = select_contract(
+                self.contract_config, pending.direction, pending.closed_at, expiries, snapshot
+            )
+        except (TypeError, ValueError) as exc:
+            self._skip(event.timestamp, "CHAIN_INVALID", error=str(exc))
+            return
+        if result.reason is not SelectionReason.SELECTED or result.choice is None:
+            self._skip(event.timestamp, result.reason.value)
+            return
+        choice = result.choice
+        try:
+            instrument = option_instrument(
+                self.contracts_for_expiry(choice.expiry), choice.strike, choice.option_type
+            )
+            atr = self.atr_book.atr_for(instrument.token, pending.confirmation_start)
+        except (LookupError, ValueError) as exc:
+            reason = "ATR_UNAVAILABLE" if isinstance(exc, ATRUnavailable) else "NO_INSTRUMENT"
+            self._skip(event.timestamp, reason, error=str(exc))
+            return
+        pending.instrument, pending.lot_size, pending.atr = (
+            instrument.token, instrument.lot_size, atr,
+        )
+        self._log(
+            event.timestamp, "CONTRACT_SELECTED",
+            instrument=instrument.token, strike=choice.strike,
+            option_type=choice.option_type.value, delta=choice.delta,
+            expiry=choice.expiry.isoformat(), atr=atr,
+        )
+
+    def _on_quote(self, event: MarketEvent) -> None:
+        bid, ask = event.payload.get("bid"), event.payload.get("ask")
+        if not all(_positive(v) for v in (bid, ask)) or ask < bid:
+            self._log(event.timestamp, "QUOTE_INVALID", instrument=event.instrument)
+            return
+        quote = SimulatedQuote(bid=float(bid), ask=float(ask), timestamp=event.timestamp)
+
+        pending = self._pending
+        if pending is not None and pending.instrument == event.instrument:
+            assert pending.lot_size is not None and pending.atr is not None
+            self._pending = None
+            result = self.position.try_enter(
+                direction=pending.direction,
+                instrument=pending.instrument,
+                lot_size=pending.lot_size,
+                atr=pending.atr,
+                confirmation_closed_at=pending.closed_at,
+                quote=quote,
+            )
+            if isinstance(result, EntryRejection):
+                self._skip(event.timestamp, result.value)
+            else:
+                self._log(
+                    event.timestamp, "ENTRY_FILLED", trade_id=result.trade_id,
+                    instrument=result.instrument, quantity=result.quantity,
+                    price=result.entry_price, stop=result.stop, target=result.target,
+                )
+            return
+
+        trade = self.position.open_trade
+        if (
+            self.exit_source is ExitSource.QUOTES
+            and trade is not None
+            and trade.instrument == event.instrument
+            and event.timestamp >= trade.entry_time
+        ):
+            self._record_exit(self.position.on_exit_price(event.timestamp, quote.bid))
+
+    def _expire_pending(self, now: datetime) -> None:
+        pending = self._pending
+        if pending is not None and now > pending.deadline:
+            reason = "NO_QUOTE_IN_TIME" if pending.instrument else "NO_CHAIN_IN_TIME"
+            self._skip(pending.deadline, reason)
+
+    def _record_exit(self, closed: PaperTrade | None) -> None:
+        if closed is None or closed.exit_time is None or closed.exit_reason is None:
+            return
+        self._log(
+            closed.exit_time, f"EXIT_{closed.exit_reason.value}", trade_id=closed.trade_id,
+            price=closed.exit_price, net_pnl_inr=closed.net_pnl_inr,
+        )
+
+    def _skip(self, when: datetime, reason: str, **detail: Any) -> None:
+        self._pending = None
+        self._log(when, "ENTRY_SKIPPED", reason=reason, **detail)
+
+    def _log(self, when: datetime, kind: str, **detail: Any) -> None:
+        self.audit.append(AuditRecord(when, kind, detail))
+
+
+def _positive(value: Any) -> bool:
+    return (
+        not isinstance(value, bool)
+        and isinstance(value, (int, float))
+        and isfinite(value)
+        and value > 0
+    )

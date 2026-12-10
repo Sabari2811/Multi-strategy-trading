@@ -32,6 +32,8 @@
 - Stop: 1.5 x ATR(14) of the option premium below entry, fixed for v1. The user wants the multiplier to adapt to market conditions later; a regime rule must be proposed, backtested and approved before it replaces the fixed value.
 - Target: 3 x the stop distance above entry.
 - Forced end-of-day exit at 15:10 IST; no entries at or after 15:10.
+- Fees: INR 20 per order (entry and exit each).
+- Earliest entry: 09:30 IST.
 
 ## Implemented conservative handling (setup detection, `nifty_engine.strategies.s01`)
 - No setup or confirmation until EMA(21) and MACD(12,26,9) are warm (34 completed 5m candles). Indicators carry across sessions.
@@ -44,7 +46,7 @@
 - VWAP is calculated on NIFTY spot, but its exact role as a filter/gate (e.g. required price relationship) is still unresolved; do not invent a VWAP entry condition.
 - The option-chain Greeks schema and timestamp meaning must be confirmed from a sanitized live sample.
 - Select ATR stop multiplier only through documented out-of-sample testing; no multiplier is approved yet. ATR(14) is computed on selected option premium 5-minute candles.
-- Define the entry start time, cooldown after an exit, per-order fees, and the S01 capital and per-trade risk cap.
+- Define the cooldown after an exit and the S01 paper capital and per-trade risk cap.
 - VWAP data gap: the NIFTY index has no traded volume and LTP candles store volume as NULL, so spot session VWAP cannot be computed. The VWAP source (for example NIFTY futures volume) must be decided and verified from a real sample; until then the VWAP indicator reports not-ready.
 - Verify data fields and candle construction before coding.
 
@@ -75,3 +77,10 @@
 - Live exits use the executable (bid) price: a stop fills at the observed price, so a gap fills worse than the stop; a target fills at the target level, never better.
 - Replay: if one candle touches both stop and target, the stop wins; a gap below the stop fills at the candle open; the candle holding the entry can trigger the stop but not the target.
 - A trade counts toward the 3-per-day limit once its entry fills. Restart recovery of an open position is not implemented yet.
+
+## Worker and replay (`strategies.s01_strategy`, `strategies.replay`)
+- `S01Strategy` runs inside the existing isolated `StrategyWorker`: spot 5m candles drive setups; option 5m candles feed ATR; an `option_chain` event selects the contract; a `quote` event fills the entry and, in quote mode, drives exits.
+- The chain snapshot and entry quote must both arrive within 30 seconds of the confirmation close, or the entry is skipped and logged.
+- Every setup, skip (with reason), contract choice, fill and exit is written to an in-memory audit list; persisting it to SQLite is still to do.
+- `replay` delivers candles at their interval end and events at their timestamp, rejects out-of-order input, and uses the live worker path. Same input gives the same audit log.
+- Not started anywhere yet: the live feed is LTP-only, so the chain and bid/ask producers S01 needs do not exist. Historical backtests are limited to the signal level until historical Greeks and quotes are available.
