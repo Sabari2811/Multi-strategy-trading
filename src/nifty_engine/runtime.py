@@ -6,13 +6,13 @@ from contextlib import suppress
 from nifty_engine.candles import CandleBuilder
 from nifty_engine.engine import ParallelStrategyEngine, StrategyWorkerError
 from nifty_engine.market_data import MarketDataProvider, PersistingMarketDataProvider
-from nifty_engine.models import MarketEvent
 from nifty_engine.storage import SQLiteAuditStore
+from nifty_engine.strategy import WorkItem
 
 
 async def _publish_without_abandoning(
     engine: ParallelStrategyEngine,
-    event: MarketEvent,
+    event: WorkItem,
 ) -> None:
     """Finish an in-flight fan-out if ingestion is cancelled during backpressure."""
     publish_task = asyncio.create_task(engine.publish(event))
@@ -31,10 +31,13 @@ async def run_paper_market_data(
     max_events: int | None = None,
     candle_builder: CandleBuilder | None = None,
 ) -> int:
-    """Persist unique events, build/persist completed candles, then fan out ticks.
+    """Persist unique events, build/persist completed candles, then fan out.
 
-    Candle construction is shared infrastructure only. Workers continue to
-    receive the original MarketEvent contract; no strategy is activated here.
+    For each event, any candles it completed are persisted and then published
+    to every worker (in completion order) before the event itself, because a
+    completed candle's interval precedes the tick that closed it. Forming
+    candles are never published. Returns the number of raw events published.
+    No strategy is activated here.
     """
     if max_events is not None and max_events < 1:
         raise ValueError("max_events must be positive when supplied")
@@ -45,8 +48,11 @@ async def run_paper_market_data(
     published = 0
     try:
         async for event in persisted_stream:
-            for candle in builder.on_event(event):
+            completed = builder.on_event(event)
+            for candle in completed:
                 store.record_candle(candle)
+            for candle in completed:
+                await _publish_without_abandoning(engine, candle)
             await _publish_without_abandoning(engine, event)
             published += 1
             if max_events is not None and published >= max_events:
