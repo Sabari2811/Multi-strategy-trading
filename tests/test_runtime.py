@@ -210,3 +210,37 @@ async def test_paper_runtime_stops_ingestion_when_a_worker_fails(tmp_path):
 
     assert provider.closed
     store.close()
+
+
+
+@pytest.mark.asyncio
+async def test_runtime_persists_completed_ltp_candles_before_worker_delivery(tmp_path):
+    from nifty_engine.candles import CandleBuilder
+
+    store = SQLiteAuditStore(tmp_path / "runtime-candles.sqlite3")
+    events = [
+        MarketEvent(
+            event_id=f"tick-{minute}",
+            timestamp=datetime(2026, 12, 3, 3, 45 + minute, tzinfo=UTC),
+            instrument="NIDX:40000001",
+            payload={"mode": "ltp", "ltp": price, "provider": "fixture", "feed": "test"},
+        )
+        for minute, price in [(0, 25000), (1, 25005), (2, 25002)]
+    ]
+
+    published = await run_paper_market_data(
+        FiniteProvider(events),
+        store,
+        ParallelStrategyEngine([]),
+        candle_builder=CandleBuilder(),
+    )
+
+    assert published == 3
+    candles = store.load_candles("NIDX:40000001", "1m")
+    assert len(candles) == 2
+    assert candles[0].open == 25000
+    assert candles[0].close == 25000
+    assert candles[1].open == 25005
+    assert candles[1].close == 25005
+    assert all(candle.volume is None for candle in candles)
+    store.close()
