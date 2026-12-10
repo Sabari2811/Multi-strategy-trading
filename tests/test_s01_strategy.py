@@ -53,6 +53,7 @@ def position_config(**overrides):
         "lots_per_trade": 2, "max_trades_per_day": 3, "atr_stop_multiplier": 1.5,
         "reward_to_risk": 3.0, "forced_exit_time": time(15, 10),
         "earliest_entry_time": time(9, 30), "cooldown": None, "fees_per_order_inr": 20.0,
+        "max_loss_per_trade_inr": 4_000.0,
     }
     values.update(overrides)
     return S01PositionConfig(**values)

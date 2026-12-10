@@ -222,3 +222,10 @@ This log records user requirements, explicit decisions, implementation milestone
 - Implemented `strategies.replay`: candles are delivered at interval end, events at their timestamp; out-of-order input is rejected; the live worker path is reused.
 - Limits: S01 is not registered or started anywhere. The `option_chain` and `quote` event producers do not exist (live feed is LTP-only), the audit log is not persisted, and open positions are not recovered after restart. Historical backtests cannot select contracts until historical Greeks and quotes exist.
 - Local run: Ruff passed, 224 tests passed.
+
+
+### 2026-12-10 — S01 risk values and filter request
+- User decisions: S01 paper capital INR 2,00,000; 2 lots per trade; 3 trades per day; cooldown 5 minutes; maximum loss INR 4,000 per trade; reward-to-risk between 1:2 and 1:3; entry, stop and target from option premium.
+- Implemented the per-trade loss cap (stop distance x quantity + entry and exit fees > INR 4,000 => skip) and `strategies.s01_config` holding every approved value, with a test that pins them.
+- User asked for an OI, market regime and direction filter. A concrete proposal (ADX(14) on spot 15m with 20/25 bands mapping to no trade / 1:2 / 1:3; spot above a rising 15m EMA(21); put vs call OI change within ATM +/- 5 strikes plus PCR >= 1.0) is in the S01 plan document, awaiting approval. Not coded.
+- Local run: Ruff passed, 227 tests passed.

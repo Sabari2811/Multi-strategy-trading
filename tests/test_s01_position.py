@@ -31,6 +31,7 @@ def config(**overrides):
         "earliest_entry_time": time(9, 30),
         "cooldown": None,
         "fees_per_order_inr": 20.0,
+        "max_loss_per_trade_inr": 4_000.0,
     }
     values.update(overrides)
     return S01PositionConfig(**values)
@@ -235,6 +236,7 @@ def test_replay_ignores_candles_before_entry_and_other_instruments():
         {"forced_exit_time": time(15, 10, tzinfo=UTC)},
         {"earliest_entry_time": time(15, 30)},
         {"cooldown": timedelta(minutes=-1)},
+        {"max_loss_per_trade_inr": 0},
     ],
 )
 def test_config_validation(overrides):
@@ -317,3 +319,31 @@ def test_trade_ids_are_deterministic():
     first, second = enter(position()), enter(position())
     assert first.trade_id == second.trade_id
     assert first.trade_id.startswith("S01-NFO:42745-2026-12-03T10:30:02")
+
+
+def test_planned_loss_above_cap_is_rejected_and_not_counted():
+    pos = position(max_loss_per_trade_inr=4_000.0)
+    # ATR 20 -> stop distance 30 -> 30 * 130 + 40 = 3,940: allowed.
+    assert enter(pos, atr=20.0).quantity == 130
+    pos2 = position(max_loss_per_trade_inr=4_000.0)
+    # ATR 21 -> 31.5 * 130 + 40 = 4,135: over the cap.
+    assert enter(pos2, atr=21.0) is EntryRejection.MAX_LOSS_EXCEEDED
+    assert pos2.state is PositionState.FLAT
+
+
+def test_approved_config_matches_recorded_user_decisions():
+    from nifty_engine.strategies.s01_config import (
+        S01_CAPITAL_INR,
+        approved_contract_config,
+        approved_position_config,
+    )
+
+    cfg = approved_position_config()
+    assert (cfg.lots_per_trade, cfg.max_trades_per_day) == (2, 3)
+    assert (cfg.atr_stop_multiplier, cfg.reward_to_risk) == (1.5, 3.0)
+    assert (cfg.earliest_entry_time, cfg.forced_exit_time) == (time(9, 30), time(15, 10))
+    assert cfg.cooldown == timedelta(minutes=5)
+    assert (cfg.fees_per_order_inr, cfg.max_loss_per_trade_inr) == (20.0, 4_000.0)
+    assert S01_CAPITAL_INR == 200_000.0
+    contract = approved_contract_config()
+    assert (contract.delta_threshold, contract.max_snapshot_age) == (0.62, timedelta(seconds=30))

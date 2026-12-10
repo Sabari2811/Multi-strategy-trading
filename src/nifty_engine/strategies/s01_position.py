@@ -20,7 +20,9 @@ Price conventions (conservative):
 * The end-of-day exit fills at the first executable price at or after 15:10.
 
 A trade counts toward the daily limit once its entry fills; a rejected entry
-does not count. Entries before 09:30 IST (earliest_entry_time), at or after
+does not count. An entry whose planned loss at the stop (stop distance x
+quantity plus entry and exit fees) exceeds ``max_loss_per_trade_inr`` is
+rejected. Entries before 09:30 IST (earliest_entry_time), at or after
 the forced-exit time, or inside the cooldown after the last exit (when a
 cooldown is configured) are rejected.
 Restart recovery of an open position is not implemented yet.
@@ -57,6 +59,7 @@ class EntryRejection(StrEnum):
     QUOTE_BEFORE_SIGNAL = "QUOTE_BEFORE_SIGNAL"
     INVALID_ATR = "INVALID_ATR"
     STOP_NOT_POSITIVE = "STOP_NOT_POSITIVE"
+    MAX_LOSS_EXCEEDED = "MAX_LOSS_EXCEEDED"
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +72,7 @@ class S01PositionConfig:
     earliest_entry_time: time
     cooldown: timedelta | None
     fees_per_order_inr: float
+    max_loss_per_trade_inr: float
 
     def __post_init__(self) -> None:
         if self.lots_per_trade < 1 or self.max_trades_per_day < 1:
@@ -79,6 +83,8 @@ class S01PositionConfig:
                 raise ValueError(f"{name} must be positive")
         if not isfinite(self.fees_per_order_inr) or self.fees_per_order_inr < 0:
             raise ValueError("fees_per_order_inr must be non-negative")
+        if not isfinite(self.max_loss_per_trade_inr) or self.max_loss_per_trade_inr <= 0:
+            raise ValueError("max_loss_per_trade_inr must be positive")
         for name in ("forced_exit_time", "earliest_entry_time"):
             if getattr(self, name).tzinfo is not None:
                 raise ValueError(f"{name} is a naive IST wall-clock time")
@@ -155,8 +161,11 @@ class S01PaperPosition:
             fill = self.execution.simulate_fill(signal, quote)
             stop_distance = self.config.atr_stop_multiplier * atr
             stop = fill.fill_price - stop_distance
+            planned_loss = stop_distance * quantity + 2 * self.config.fees_per_order_inr
             if stop <= 0:
                 rejection = EntryRejection.STOP_NOT_POSITIVE
+            elif planned_loss > self.config.max_loss_per_trade_inr:
+                rejection = EntryRejection.MAX_LOSS_EXCEEDED
             else:
                 trade = PaperTrade(
                     trade_id=signal.signal_id,

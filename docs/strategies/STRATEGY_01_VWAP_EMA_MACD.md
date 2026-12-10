@@ -34,6 +34,10 @@
 - Forced end-of-day exit at 15:10 IST; no entries at or after 15:10.
 - Fees: INR 20 per order (entry and exit each).
 - Earliest entry: 09:30 IST.
+- Cooldown: 5 minutes after an exit before a new entry.
+- Paper capital: INR 2,00,000. Maximum planned loss per trade: INR 4,000 (2%), counting the stop distance on 2 lots plus entry and exit fees; a setup over the cap is skipped.
+- Reward-to-risk must stay between 1:2 and 1:3; v1 uses 1:3 until the regime filter is approved.
+- Approved values live in `nifty_engine.strategies.s01_config`.
 
 ## Implemented conservative handling (setup detection, `nifty_engine.strategies.s01`)
 - No setup or confirmation until EMA(21) and MACD(12,26,9) are warm (34 completed 5m candles). Indicators carry across sessions.
@@ -46,7 +50,7 @@
 - VWAP is calculated on NIFTY spot, but its exact role as a filter/gate (e.g. required price relationship) is still unresolved; do not invent a VWAP entry condition.
 - The option-chain Greeks schema and timestamp meaning must be confirmed from a sanitized live sample.
 - Select ATR stop multiplier only through documented out-of-sample testing; no multiplier is approved yet. ATR(14) is computed on selected option premium 5-minute candles.
-- Define the cooldown after an exit and the S01 paper capital and per-trade risk cap.
+- Proposed, not approved: regime (ADX 15m), direction (15m EMA 21) and OI (change in OI / PCR) entry filter, which would also choose 1:2 or 1:3. The OI fields need a live sample.
 - VWAP data gap: the NIFTY index has no traded volume and LTP candles store volume as NULL, so spot session VWAP cannot be computed. The VWAP source (for example NIFTY futures volume) must be decided and verified from a real sample; until then the VWAP indicator reports not-ready.
 - Verify data fields and candle construction before coding.
 
