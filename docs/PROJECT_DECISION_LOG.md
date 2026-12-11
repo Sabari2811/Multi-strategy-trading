@@ -191,3 +191,57 @@ This log records user requirements, explicit decisions, implementation milestone
 - Implemented `nifty_engine.indicators`: SMA-seeded EMA, MACD(12,26,9), Wilder ATR(14), session VWAP (IST session reset, fail closed on unknown volume) and a sign-change cross detector. All return None until warm; MACD(12,26,9) is ready on the 34th completed candle.
 - Tests: hand-computed fixtures plus an independent whole-series MACD reference; candle delivery ordering, persistence-before-delivery, isolation and duplicate handling. Local run: Ruff passed, 113 tests passed.
 - No strategy is enabled. Paper-only boundary unchanged.
+
+
+### 2026-12-10 — PR #5 and PR #6 merged; S01 setup detection
+- User approved both PRs. PR #5 (shared candle engine) merged to main, then PR #6 (completed-candle delivery and indicators) was retargeted to main and merged. PR #6's CI run applied unchanged: main after PR #5 had the identical tree PR #6 was tested against.
+- User accepted the step-3 suggestions: an opposite EMA cross cancels a pending setup and starts a new one in the new direction; a same-candle MACD cross does not confirm. VWAP is out of the v1 signal.
+- Implemented `nifty_engine.strategies.s01`: a pure `S01SetupTracker` state machine and an `S01SignalEngine` that feeds completed NIFTY spot 5m candles through EMA(9/21) and MACD(12,26,9). Conservative choices: pending setups cancel at session change and on a missing 5m interval; crosses on the candle after a gap are ignored; duplicate or older candles are rejected.
+- Tests cover every cross-order permutation, confirmation on candles 1–3, expiry at candle 3, same-candle MACD, opposite cross restart, repeated MACD crosses, gap and session cancels, and an independent whole-series cross reference on multi-session random walks. Local run: Ruff passed, 145 tests passed.
+- Setup detection only: no contract selection, sizing, fills or runtime activation. Paper-only boundary unchanged.
+
+
+### 2026-12-10 — S01 contract selection
+- User decision: S01 trades the nearest weekly expiry, ITM only with Delta > 0.62.
+- Implemented `nifty_engine.strategies.s01_contract`: nearest expiry on or after the session date; LONG buys CE, SHORT buys PE; ITM is judged against the snapshot's own underlying price; Delta must be strictly beyond 0.62. Among eligible strikes the one with |Delta| closest to 0.62 is chosen (Claude's default, flagged to the user), ties to the strike nearer spot.
+- Fail closed: snapshots taken before the confirmation candle closed, older than the configured maximum age, for another expiry, or without an underlying price select nothing. Missing, non-finite or out-of-range Delta or price excludes the strike. `max_snapshot_age` has no approved value.
+- The chain parser matches the adapter's existing fixture shape; the live Greeks schema still needs confirmation from a sanitized sample. Local run: Ruff passed, 174 tests passed.
+
+
+### 2026-12-10 — S01 option ATR tracking and paper position lifecycle
+- User decisions: option-chain snapshot max age 30 seconds; ATR stop multiplier 1.5 (user would like it to follow market conditions later; a regime rule will be proposed and approved before use); forced exit 15:10 IST.
+- Implemented `strategies.s01_atr`: `OptionATRBook` keeps ATR(14) per tracked option from completed 5m candles and only answers when warm and covering the confirmation interval; `option_instrument` maps a strike/side to its `NFO:` token and lot size from the validated master.
+- Implemented `strategies.s01_position`: single S01 position, 2 lots per trade, 3 filled trades per IST day, no entry while open or at/after 15:10, stop = entry - 1.5 x ATR, target = entry + 3 x stop distance, end-of-day exit at 15:10. Conservative fills: entry at ask plus slippage, stop at observed price, target at target, stop wins same-candle ties in replay.
+- Not yet decided: per-order fees (required config, no default), entry start time, cooldown after exit, S01 capital and per-trade risk cap. Not implemented: open-position restart recovery, persistence of trades, LTP-only fill fallback.
+- Local run: Ruff passed, 207 tests passed. Paper-only; no broker APIs.
+
+
+### 2026-12-10 — S01 worker, replay harness, entry start and fees
+- User decisions: INR 20 per order; earliest entry 09:30 IST. Cooldown after exit and S01 capital/max loss per trade remain open (`cooldown` is a required config value; `None` means no cooldown).
+- Implemented `strategies.s01_strategy.S01Strategy`, which joins setup detection, contract selection, option ATR, and the paper position inside the existing `StrategyWorker`. Chain snapshot and entry quote must arrive within 30 seconds of the confirmation close. All outcomes go to an audit list with reason codes. Trade ids are now deterministic.
+- Implemented `strategies.replay`: candles are delivered at interval end, events at their timestamp; out-of-order input is rejected; the live worker path is reused.
+- Limits: S01 is not registered or started anywhere. The `option_chain` and `quote` event producers do not exist (live feed is LTP-only), the audit log is not persisted, and open positions are not recovered after restart. Historical backtests cannot select contracts until historical Greeks and quotes exist.
+- Local run: Ruff passed, 224 tests passed.
+
+
+### 2026-12-10 — S01 risk values and filter request
+- User decisions: S01 paper capital INR 2,00,000; 2 lots per trade; 3 trades per day; cooldown 5 minutes; maximum loss INR 4,000 per trade; reward-to-risk between 1:2 and 1:3; entry, stop and target from option premium.
+- Implemented the per-trade loss cap (stop distance x quantity + entry and exit fees > INR 4,000 => skip) and `strategies.s01_config` holding every approved value, with a test that pins them.
+- User asked for an OI, market regime and direction filter. A concrete proposal (ADX(14) on spot 15m with 20/25 bands mapping to no trade / 1:2 / 1:3; spot above a rising 15m EMA(21); put vs call OI change within ATM +/- 5 strikes plus PCR >= 1.0) is in the S01 plan document, awaiting approval. Not coded.
+- Local run: Ruff passed, 227 tests passed.
+
+
+### 2026-12-10 — S01 regime, direction and OI filter
+- User approved the proposed filter: ADX(14) on spot 15m with bands 20/25 (no trade / 1:2 / 1:3); direction from spot 15m close vs a rising or falling EMA(21); OI change since the session baseline within ATM +/- 5 strikes plus PCR (OI) 1.0, mirrored for shorts.
+- Implemented Wilder `ADX` in `indicators` (ready on the 28th candle; checked against an independent whole-series reference) and `strategies.s01_filter.S01EntryFilter`, wired into `S01Strategy`. The filter result sets each trade's reward-to-risk.
+- Conservative choices: 15m candle must end at or before the confirmation close and within 15 minutes of it; OI baseline only from a snapshot received by 09:20 IST, otherwise no trades that day; missing OI on any window strike fails the gate. The chain `oi` field name is assumed until a live sample confirms it.
+- Local run: Ruff passed, 252 tests passed.
+
+
+### 2026-12-10 — S01 live paper data path
+- User asked to plan and implement live data for S01. The INDstocks option-chain docs show each leg carries `security_id`, `oi`, `previous_oi`, `top_bid_price`, `top_ask_price`, `iv` and `greeks.delta` with no timestamp; chain and quote APIs allow 5 requests/second. No access to the user's separate local repo was needed.
+- Chain poller events now carry `kind: option_chain` and the full expiry list, and use the nearest expiry on or after today (previously the first listed). `parse_chain` reads the documented fields; a missing, zero or crossed book is treated as no quote.
+- S01 takes delta, OI and the selected leg's top bid/ask from the chain snapshot: entry at the top ask of the first valid snapshot after the close (within 30 s), exits on the held leg's top bid. The chain `security_id` must match the instrument master.
+- Added `MergedMarketDataProvider` (bounded, propagates source failures, closes all sources), the `strategy_audit` SQLite table, S01 warm-up from stored candles with replay-safe duplicate handling, `nifty_engine.paper_s01.run_paper_s01`, and `python main.py --paper-s01 [--max-events N]`.
+- Known limits: chain snapshots persist at roughly 300 MB/day at a 2 s poll; slippage uses the existing 5 bps paper default; feed clocks differ (WebSocket provider time vs chain receive time); open positions are not recovered after a restart; not yet run against live data.
+- Local run: Ruff passed, 270 tests passed.

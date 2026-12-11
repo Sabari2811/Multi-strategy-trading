@@ -10,7 +10,7 @@ import logging
 import math
 import time
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any, Self
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -134,6 +134,21 @@ def select_nearest_nifty_option_pair(
 
     _, call, put = min(paired, key=lambda item: (abs(item[0] - spot), item[0]))
     return call, put
+
+
+def nearest_listed_expiry(expiries: list[str], session_date: date) -> str:
+    """Nearest listed expiry on or after ``session_date`` (ISO dates only)."""
+    upcoming = []
+    for raw in expiries:
+        try:
+            value = date.fromisoformat(str(raw))
+        except ValueError as exc:
+            raise IndstocksError(f"INDstocks returned a malformed expiry: {raw!r}") from exc
+        if value >= session_date:
+            upcoming.append(value)
+    if not upcoming:
+        raise IndstocksError("INDstocks returned no expiry on or after today")
+    return min(upcoming).isoformat()
 
 
 class IndstocksMarketDataProvider(MarketDataProvider):
@@ -301,11 +316,13 @@ class IndstocksMarketDataProvider(MarketDataProvider):
         """Poll the full NIFTY option chain; every worker receives the same snapshot."""
         delay = 1.0
         expiry: str | None = None
+        expiries: list[str] = []
         refresh_expiry_at = 0.0
         while True:
             try:
                 if expiry is None or time.monotonic() >= refresh_expiry_at:
-                    expiry = await self.get_next_expiry()
+                    expiries = await self.get_expiries()
+                    expiry = nearest_listed_expiry(expiries, datetime.now(IST).date())
                     refresh_expiry_at = time.monotonic() + 300.0
                 chain = await self.get_option_chain(expiry)
                 received_at = datetime.now(IST)
@@ -314,7 +331,9 @@ class IndstocksMarketDataProvider(MarketDataProvider):
                     timestamp=received_at.astimezone(UTC),
                     instrument="NIFTY",
                     payload={
+                        "kind": "option_chain",
                         "provider": "INDstocks",
+                        "expiries": list(expiries),
                         "received_at": received_at.isoformat(),
                         "source_timestamp": None,
                         "expiry": expiry,

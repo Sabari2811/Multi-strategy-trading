@@ -41,6 +41,15 @@ class SQLiteAuditStore:
                 instrument TEXT NOT NULL,
                 payload_json TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS strategy_audit (
+                audit_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                strategy_id TEXT NOT NULL,
+                timestamp TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                detail_json TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_strategy_audit_time
+                ON strategy_audit(strategy_id, timestamp);
             CREATE TABLE IF NOT EXISTS paper_fills (
                 fill_id TEXT PRIMARY KEY,
                 strategy_id TEXT NOT NULL,
@@ -211,6 +220,32 @@ class SQLiteAuditStore:
         )
         self._connection.commit()
         return cursor.rowcount == 1
+
+    def record_strategy_audit(
+        self, strategy_id: str, timestamp: datetime, kind: str, detail: dict[str, Any]
+    ) -> None:
+        """Append one strategy decision record (setup, skip, fill, exit)."""
+        if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+            raise ValueError("audit timestamp must be timezone-aware")
+        self._connection.execute(
+            "INSERT INTO strategy_audit (strategy_id, timestamp, kind, detail_json) "
+            "VALUES (?, ?, ?, ?)",
+            (
+                strategy_id,
+                timestamp.astimezone(UTC).isoformat(),
+                kind,
+                json.dumps(detail, sort_keys=True, default=str),
+            ),
+        )
+        self._connection.commit()
+
+    def load_strategy_audit(self, strategy_id: str) -> list[tuple[str, str, dict[str, Any]]]:
+        rows = self._connection.execute(
+            "SELECT timestamp, kind, detail_json FROM strategy_audit "
+            "WHERE strategy_id = ? ORDER BY audit_id",
+            (strategy_id,),
+        ).fetchall()
+        return [(ts, kind, json.loads(detail)) for ts, kind, detail in rows]
 
     def record_candle(self, candle: Candle) -> bool:
         """Persist a completed candle idempotently; existing keys are never overwritten."""

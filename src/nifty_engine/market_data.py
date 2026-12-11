@@ -1,7 +1,8 @@
 """Shared read-only market-data provider contracts and persistence wrapper."""
 
+import asyncio
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 
 from nifty_engine.models import MarketEvent
 from nifty_engine.storage import SQLiteAuditStore
@@ -49,3 +50,62 @@ class PersistingMarketDataProvider(MarketDataProvider):
             close = getattr(source_stream, "aclose", None)
             if close is not None:
                 await close()
+
+
+class MergedMarketDataProvider(MarketDataProvider):
+    """Interleave several read-only providers into one stream, in arrival order.
+
+    Each source runs in its own task and feeds a bounded queue, so a slow
+    consumer applies backpressure to every source. If any source fails, the
+    others are cancelled and the error propagates; nothing is dropped
+    silently. Closing the merged stream closes every source stream.
+    """
+
+    _DONE = object()
+
+    def __init__(self, providers: Sequence[MarketDataProvider], queue_size: int = 1000) -> None:
+        if not providers:
+            raise ValueError("at least one provider is required")
+        if queue_size < 1:
+            raise ValueError("queue_size must be positive")
+        self._providers = list(providers)
+        self._queue_size = queue_size
+
+    async def stream(self) -> AsyncIterator[MarketEvent]:
+        queue: asyncio.Queue[object] = asyncio.Queue(maxsize=self._queue_size)
+
+        async def pump(provider: MarketDataProvider) -> None:
+            source = provider.stream()
+            try:
+                async for event in source:
+                    await queue.put(event)
+            finally:
+                close = getattr(source, "aclose", None)
+                if close is not None:
+                    await close()
+
+        async def run(provider: MarketDataProvider) -> None:
+            try:
+                await pump(provider)
+            except asyncio.CancelledError:
+                raise
+            except BaseException as exc:  # noqa: BLE001 - handed to the consumer below
+                await queue.put(exc)
+                return
+            await queue.put(self._DONE)
+
+        tasks = [asyncio.create_task(run(provider)) for provider in self._providers]
+        remaining = len(tasks)
+        try:
+            while remaining:
+                item = await queue.get()
+                if item is self._DONE:
+                    remaining -= 1
+                elif isinstance(item, BaseException):
+                    raise item
+                else:
+                    yield item  # type: ignore[misc]
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
