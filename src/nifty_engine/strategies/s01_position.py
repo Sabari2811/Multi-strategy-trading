@@ -221,15 +221,20 @@ class S01PaperPosition:
         confirmation_closed_at: datetime,
         quote: SimulatedQuote,
         reward_to_risk: float | None = None,
+        atr_multiplier: float | None = None,
     ) -> PaperTrade | EntryRejection:
         """Simulate an entry, or return why none was taken.
 
         ``reward_to_risk`` overrides the configured value for this trade (the
-        entry filter picks 1:2 or 1:3 from the regime).
+        entry filter picks 1:2 or 1:3 from the regime); ``atr_multiplier``
+        overrides the stop multiplier (the proposed market-based stop rule).
         """
         rr = self.config.reward_to_risk if reward_to_risk is None else reward_to_risk
         if not isfinite(rr) or rr <= 0:
             raise ValueError("reward_to_risk must be positive")
+        k = self.config.atr_stop_multiplier if atr_multiplier is None else atr_multiplier
+        if not isfinite(k) or k <= 0:
+            raise ValueError("atr_multiplier must be positive")
         rejection = self._entry_rejection(atr, confirmation_closed_at, quote)
         if rejection is None:
             quantity = self.config.lots_per_trade * lot_size
@@ -244,7 +249,7 @@ class S01PaperPosition:
                 quantity=quantity,
             )
             fill = self.execution.simulate_fill(signal, quote)
-            stop_distance = self.config.atr_stop_multiplier * atr
+            stop_distance = k * atr
             stop = fill.fill_price - stop_distance
             planned_loss = stop_distance * quantity + 2 * self.config.fees_per_order_inr
             if stop <= 0:

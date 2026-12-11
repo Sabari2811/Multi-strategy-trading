@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -273,18 +274,22 @@ class SQLiteAuditStore:
         return cursor.rowcount == 1
 
     def load_candles(
-        self, instrument: str, timeframe: str, *, limit: int = 500
+        self, instrument: str, timeframe: str, *, limit: int = 500,
+        before: datetime | None = None,
     ) -> list[Candle]:
-        """Load the most recent candles in chronological order."""
+        """Load the most recent candles (starting before ``before``) in chronological order."""
         if not instrument.strip() or not timeframe.strip():
             raise ValueError("instrument and timeframe are required")
         if limit < 1 or limit > 100_000:
             raise ValueError("limit must be between 1 and 100000")
+        if before is not None and before.utcoffset() is None:
+            raise ValueError("before must be timezone-aware")
+        cutoff = "9999" if before is None else before.astimezone(UTC).isoformat()
         rows = self._connection.execute(
             """SELECT instrument, timeframe, timestamp, open, high, low, close, volume
-            FROM candles WHERE instrument = ? AND timeframe = ?
+            FROM candles WHERE instrument = ? AND timeframe = ? AND timestamp < ?
             ORDER BY timestamp DESC LIMIT ?""",
-            (instrument, timeframe, limit),
+            (instrument, timeframe, cutoff, limit),
         ).fetchall()
         return [
             Candle(
@@ -295,6 +300,19 @@ class SQLiteAuditStore:
             )
             for row in reversed(rows)
         ]
+
+    def iter_market_events(self, start: datetime, end: datetime) -> Iterator[MarketEvent]:
+        """Stored events received in [start, end), in the order they were stored."""
+        if start.utcoffset() is None or end.utcoffset() is None:
+            raise ValueError("start and end must be timezone-aware")
+        cursor = self._connection.execute(
+            """SELECT event_id, event_timestamp, instrument, payload_json FROM market_events
+            WHERE event_timestamp >= ? AND event_timestamp < ? ORDER BY rowid""",
+            (start.astimezone(UTC).isoformat(), end.astimezone(UTC).isoformat()),
+        )
+        for event_id, timestamp, instrument, payload in cursor:
+            yield MarketEvent(event_id, datetime.fromisoformat(timestamp), instrument,
+                              json.loads(payload))
 
     def prune_market_events(self, older_than: datetime) -> int:
         """Permanently delete raw ticks and chain snapshots received before ``older_than``.

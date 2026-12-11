@@ -258,6 +258,54 @@ async def run_paper_s01_live(max_events: int | None) -> int:
             store.close()
 
 
+async def compare_s01_stops(days: str) -> int:
+    """Replay recorded sessions with the fixed and the proposed stop; prints a comparison."""
+    from datetime import date as date_type
+
+    from nifty_engine.s01_compare import format_results, replay_session, session_days
+    from nifty_engine.storage import SQLiteAuditStore
+
+    first, _, last = days.partition(":")
+    try:
+        start = date_type.fromisoformat(first)
+        end = date_type.fromisoformat(last) if last else start
+    except ValueError:
+        print("--compare-s01-stops takes YYYY-MM-DD or YYYY-MM-DD:YYYY-MM-DD")
+        return 2
+    store = SQLiteAuditStore(os.getenv("DATABASE_PATH", "data/trading.sqlite3"))
+    try:
+        provider = make_provider()
+        async with provider:
+            master = await provider.get_instruments("fno")
+        cache: dict[date_type, list[dict[str, str]]] = {}
+
+        def contracts_for_expiry(value: date_type) -> list[dict[str, str]]:
+            if value not in cache:
+                try:
+                    cache[value] = filter_nifty_option_contracts(master, value.isoformat())
+                except (RuntimeError, ValueError):
+                    cache[value] = []
+            return cache[value]
+
+        totals = [0.0, 0.0]
+        for day in session_days(start, end):
+            results = [
+                replay_session(store, day, contracts_for_expiry, use_volatility_stop=flag)
+                for flag in (False, True)
+            ]
+            for line in format_results(day, results):
+                print(line)
+            totals = [totals[i] + results[i].net_pnl_inr for i in range(2)]
+        print(f"TOTAL net P&L INR | fixed 1.5x {totals[0]:.2f} | volatility (proposed) "
+              f"{totals[1]:.2f}")
+        return 0
+    except (IndstocksError, ValueError) as exc:
+        print(f"COMPARISON STOPPED: {exc}")
+        return 1
+    finally:
+        store.close()
+
+
 def _retention_days() -> int | None:
     """RAW_EVENT_RETENTION_DAYS; unset or "all" keeps every raw event."""
     value = os.getenv("RAW_EVENT_RETENTION_DAYS", "").strip().lower()
@@ -295,6 +343,12 @@ def main() -> int:
         help="run Strategy 01 in PAPER mode on live read-only data (simulated fills only)",
     )
     parser.add_argument(
+        "--compare-s01-stops",
+        metavar="DATE[:DATE]",
+        default=None,
+        help="replay recorded sessions with the fixed 1.5x and the proposed volatility stop",
+    )
+    parser.add_argument(
         "--max-events",
         type=int,
         default=None,
@@ -320,10 +374,13 @@ def main() -> int:
     print("Execution : simulated only; broker order APIs are not implemented")
     print("Strategies: S01 runs in paper mode via --paper-s01; S02-S05 are not built yet")
     selected_checks = sum(
-        (args.check_data, args.check_fno, args.check_stream, args.check_fno_stream, args.paper_s01)
+        (args.check_data, args.check_fno, args.check_stream, args.check_fno_stream,
+         args.paper_s01, args.compare_s01_stops is not None)
     )
     if selected_checks > 1:
         parser.error("choose only one diagnostic check at a time")
+    if args.compare_s01_stops is not None:
+        return asyncio.run(compare_s01_stops(args.compare_s01_stops))
     if args.paper_s01:
         if args.max_events is not None and args.max_events < 1:
             parser.error("--max-events must be positive")

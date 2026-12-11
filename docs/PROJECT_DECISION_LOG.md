@@ -255,3 +255,11 @@ This log records user requirements, explicit decisions, implementation milestone
 - Added a once-a-minute status line (ticks, chain snapshots, setup/filter readiness, warm option ATR, position). Updated the startup banner.
 - Known limit: after a mid-session start, the first live candle for the current interval is built from ticks seen since start only (pre-existing active-candle restart limitation).
 - Local run: Ruff passed, 287 tests passed.
+- Live check after PR #9: `NIDX_40000001` matched the chain's spot (367 spot 5m and 121 spot 15m candles stored). Setups, the filter and all 82 option ATRs were ready at start.
+
+
+### 2026-12-11 — Restart recovery, raw-data retention, proposed market-based stop
+- User approved three follow-ups: restart recovery, a market-based ATR stop, and limiting storage growth.
+- Restart recovery: every simulated entry and exit is saved to `paper_trades`. On start, today's open trade, closed trades (cooldown) and trade count are restored. An open trade from an earlier day has no recorded exit, so it is printed as UNRESOLVED and never closed at an invented price.
+- Storage: raw ticks (about 9,000 per minute with 82 legs) and chain snapshots are the growth. `RAW_EVENT_RETENTION_DAYS` deletes them after N days at startup. Candles, trades and the audit log are never deleted. Unset keeps everything until the user picks a window. A STORAGE line prints the database size.
+- Market-based stop: PROPOSED only, not adopted. The rule compares spot 15m ATR(14) with its median over the last 125 candles: below 0.8x gives 1.25x option ATR, 0.8 to 1.2x gives 1.5x, above 1.2x gives 2.0x. The Rs 4,000 cap still applies. The live run still uses the fixed 1.5x. `python main.py --compare-s01-stops DATE[:DATE]` replays recorded sessions (stored ticks and chain snapshots) with both rules and prints trades and net P&L. The rule is adopted only with user approval after comparing.

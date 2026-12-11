@@ -302,3 +302,35 @@ def test_spot_15m_candles_go_to_filter_and_every_chain_feeds_baseline():
         chain_event(DAY + timedelta(minutes=16)),
     ])
     assert (f.candles, f.chains) == (1, 1)
+
+
+class FixedStop:
+    def __init__(self, choice):
+        self.choice = choice
+        self.seen = []
+
+    def on_candle(self, candle):
+        self.seen.append(candle)
+
+    def choose(self):
+        return self.choice
+
+
+def test_proposed_stop_rule_sets_the_multiplier_or_skips_when_not_ready():
+    from nifty_engine.strategies.s01_stop import StopChoice
+
+    s = make_strategy()
+    s.stop_rule = FixedStop(StopChoice(2.0, 1.4, "VOLATILE"))
+    replay(s, base_items() + [
+        chain_event(CLOSED + timedelta(seconds=5)),
+        quote_event(CLOSED + timedelta(seconds=8), 199, 200),
+    ])
+    selected = next(r.detail for r in s.audit if r.kind == "CONTRACT_SELECTED")
+    assert selected["atr_multiplier"] == 2.0 and selected["volatility_regime"] == "VOLATILE"
+    fill = next(r.detail for r in s.audit if r.kind == "ENTRY_FILLED")
+    assert fill["stop"] == pytest.approx(200 - 2.0 * 4)  # option ATR is 4 in this fixture
+
+    blocked = make_strategy()
+    blocked.stop_rule = FixedStop(None)
+    replay(blocked, base_items() + [chain_event(CLOSED + timedelta(seconds=5))])
+    assert ("ENTRY_SKIPPED", "STOP_RULE_NOT_READY") in kinds(blocked)
