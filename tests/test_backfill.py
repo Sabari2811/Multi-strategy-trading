@@ -8,6 +8,7 @@ from nifty_engine.backfill import (
     BackfillTarget,
     backfill_candles,
     parse_candles,
+    resolve_spot_history_code,
 )
 from nifty_engine.indstocks import IndstocksError
 from nifty_engine.paper_s01 import StatusProvider, backfill_targets
@@ -200,7 +201,8 @@ async def test_paper_runner_backfills_before_warm_up(tmp_path):
     store = SQLiteAuditStore(tmp_path / "r.sqlite3")
     chain = {"underlying_ltp": 25000, "expiry": "2099-12-22",
              "strikes": {"25000": {"ce": {"security_id": "1"}}}}
-    history = FakeHistory({"NSE_40000001": {"candles": [row(0), row(15)]},
+    spot_rows = [row(0, 25000, 25020, 24990, 25010), row(15, 25010, 25030, 25000, 25020)]
+    history = FakeHistory({"NIDX_26000": {"candles": spot_rows},
                            "NFO_1": {"candles": [row(0)]}})
     lines = []
     await run_paper_s01(
@@ -209,9 +211,68 @@ async def test_paper_runner_backfills_before_warm_up(tmp_path):
         store, max_events=1, printer=lines.append, today=date(2099, 12, 1),
         historical=history,
     )
+    assert "SPOT HISTORY | using NIDX_26000" in lines
     backfill_line = next(line for line in lines if line.startswith("BACKFILL |"))
     assert "new spot 5m 2" in backfill_line and "new spot 15m 2" in backfill_line
     assert "new option 5m 1" in backfill_line
     assert any("stored candles used for warm-up" in line and "5 stored" in line for line in lines)
     assert any(line.startswith("WARM-UP |") for line in lines)
+    store.close()
+
+
+@pytest.mark.asyncio
+async def test_spot_code_resolver_skips_failures_and_wrong_instruments():
+    history = FakeHistory(
+        {
+            "NIDX_40000001": {"candles": []},
+            "NSE_40000001": {"candles": [row(0, 101, 102, 100, 101)]},  # some other price series
+            "NSE_26000": {"candles": [row(0, 25000, 25010, 24990, 25005)]},
+        },
+        fail_codes={"NIDX_26000"},
+    )
+    result = await resolve_spot_history_code(
+        history, ["NIDX_40000001", "NIDX_26000", "NSE_40000001", "NSE_26000"], 25050.0,
+        now=NOW, pause_seconds=0,
+    )
+    assert result.code == "NSE_26000"
+    assert [call[0] for call in history.calls] == [
+        ("NIDX_40000001",), ("NIDX_26000",), ("NSE_40000001",), ("NSE_26000",)
+    ]
+    assert "no candles" in result.attempts[0]
+    assert "request failed" in result.attempts[1]
+    assert "does not match" in result.attempts[2]
+
+
+@pytest.mark.asyncio
+async def test_spot_code_resolver_returns_none_without_a_match_or_valid_spot():
+    history = FakeHistory({"A": {"candles": [row(0, 101, 102, 100, 101)]}})
+    assert (await resolve_spot_history_code(history, ["A"], 25000.0, now=NOW)).code is None
+    none_spot = await resolve_spot_history_code(history, ["A"], float("nan"), now=NOW)
+    assert none_spot.code is None
+    assert len(history.calls) == 1  # no request without a spot price to check against
+
+
+@pytest.mark.asyncio
+async def test_paper_runner_skips_spot_backfill_when_no_code_matches(tmp_path):
+    from datetime import date
+
+    from nifty_engine.models import MarketEvent
+    from nifty_engine.paper_s01 import run_paper_s01
+    from tests.test_s01_live_data import FakeChainSource, ListProvider
+
+    store = SQLiteAuditStore(tmp_path / "r.sqlite3")
+    chain = {"underlying_ltp": 25000, "expiry": "2099-12-22",
+             "strikes": {"25000": {"ce": {"security_id": "1"}}}}
+    history = FakeHistory({"NFO_1": {"candles": [row(0)]}})
+    lines = []
+    await run_paper_s01(
+        FakeChainSource([MarketEvent("c", NOW, "NIFTY", {})], chain),
+        lambda tokens: ListProvider([]),
+        store, max_events=1, printer=lines.append, today=date(2099, 12, 1),
+        historical=history,
+    )
+    assert "SPOT HISTORY | no code matched; spot warms from live candles only" in lines
+    assert sum(line.startswith("SPOT HISTORY tried") for line in lines) == 4
+    backfill_line = next(line for line in lines if line.startswith("BACKFILL |"))
+    assert "new spot 5m 0" in backfill_line and "missing 0" in backfill_line
     store.close()
