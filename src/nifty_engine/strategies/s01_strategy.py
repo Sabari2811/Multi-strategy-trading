@@ -97,6 +97,15 @@ class S01Strategy(Strategy):
     _pending: _PendingEntry | None = None
     _last_candle: dict[tuple[str, str], datetime] = field(default_factory=dict)
 
+    def readiness(self) -> dict[str, Any]:
+        return {
+            "setups": getattr(self.signals, "ready", None),
+            "filter": getattr(self.entry_filter, "ready", None),
+            "warm_option_atr": self.atr_book.warm_instruments,
+            "position": self.position.state.value,
+            "trades_closed": len(self.position.closed_trades),
+        }
+
     # ---------------------------------------------------------------- warm-up
 
     def warm_up(self, candles: list[Candle]) -> int:

@@ -97,7 +97,9 @@
 ## Live paper run (`python main.py --paper-s01`)
 - Merges the option-chain poller (every `INDSTOCKS_POLL_INTERVAL_SECONDS`, default 2 s) with the LTP WebSocket for NIFTY spot and every leg in the first chain snapshot (`INDSTOCKS_STRIKE_COUNT`, default 20 strikes each side).
 - Entry fills at the selected leg's `top_ask_price` in the first chain snapshot after the confirmation close that has a valid book (within 30 s); exits use the held leg's `top_bid_price` from each later snapshot.
-- Stored completed candles warm up MACD, ADX/EMA and option ATR at start; setups seen during warm-up are discarded.
+- At start, completed historical candles are backfilled into SQLite (spot 5m and 15m, plus 5m for every subscribed option leg, 7 days back) from the INDstocks historical API, then all stored completed candles warm up MACD, ADX/EMA and option ATR; setups seen during warm-up are discarded.
+- The NIFTY index scrip code for historical data is not documented; it defaults to `NSE_40000001` and can be changed with `NIFTY_HISTORICAL_SCRIP`. The backfill line reports missing codes and failed requests.
+- A status line prints about once a minute: ticks, chain snapshots, whether setups and the filter are warm, warm option ATR count, position state.
 - Every S01 decision is saved to the SQLite `strategy_audit` table and printed. Simulated fills only.
 - Storage note: every chain snapshot is persisted as a raw market event; at a 2 s poll this is roughly 300 MB a day. A 5 s poll cuts it to about 120 MB.
 - Slippage uses the existing paper default of 5 bps on top of the ask; no S01-specific value has been decided.
