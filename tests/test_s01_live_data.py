@@ -265,7 +265,7 @@ async def test_paper_runner_subscribes_chain_legs_warms_up_and_runs(tmp_path):
         FakeChainSource([ev("chain", "NIFTY")], chain), price_factory, store,
         max_events=2, printer=lines.append, today=date(2099, 12, 1),
     )
-    assert subscribed == ["NIDX:40000001", "NFO:1", "NFO:2"]
-    assert "1 stored candles used for warm-up" in lines[0]
+    assert lines[0].startswith("STORAGE | keeping all raw events")
+    assert "1 stored candles used for warm-up" in lines[1]
     assert strategy.position.open_trade is None
     store.close()

@@ -16,7 +16,7 @@ has no order placement path.
 
 import time
 from collections.abc import AsyncIterator, Callable, Sequence
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Protocol
 
 from nifty_engine.backfill import (
@@ -43,7 +43,12 @@ from nifty_engine.strategies.s01_config import (
     approved_signal_config,
 )
 from nifty_engine.strategies.s01_filter import S01EntryFilter
-from nifty_engine.strategies.s01_position import S01PaperPosition
+from nifty_engine.strategies.s01_position import (
+    PaperTrade,
+    S01PaperPosition,
+    trade_from_dict,
+    trade_to_dict,
+)
 from nifty_engine.strategies.s01_strategy import AuditRecord, ExitSource, S01Strategy
 from nifty_engine.strategy import StrategyWorker
 
@@ -142,6 +147,61 @@ def warm_up_candles(store: SQLiteAuditStore, option_tokens: Sequence[str]) -> li
     return candles
 
 
+def apply_retention(
+    store: SQLiteAuditStore,
+    raw_retention_days: int | None,
+    now: datetime,
+    printer: Callable[[str], None],
+) -> None:
+    """Delete raw ticks and chain snapshots older than the retention window, if set."""
+    if raw_retention_days is not None:
+        if raw_retention_days < 1:
+            raise ValueError("raw_retention_days must be at least 1")
+        removed = store.prune_market_events(now - timedelta(days=raw_retention_days))
+        printer(f"STORAGE | removed {removed} raw events older than {raw_retention_days} days "
+                f"| database {store.size_bytes() / 1e6:.0f} MB")
+    else:
+        printer(f"STORAGE | keeping all raw events | database {store.size_bytes() / 1e6:.0f} MB")
+
+
+def restore_position(
+    strategy: S01Strategy,
+    store: SQLiteAuditStore,
+    session_date: date,
+    option_tokens: Sequence[str],
+    printer: Callable[[str], None],
+) -> None:
+    """Reload today's S01 trades and persist every future entry and exit."""
+    trades: list[PaperTrade] = []
+    for row in store.load_paper_trades(strategy.strategy_id):
+        try:
+            trades.append(trade_from_dict(row))
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError(f"stored S01 trade is unreadable: {exc}") from exc
+    report = strategy.position.restore(trades, session_date)
+    trade = report.open_trade
+    if trade is not None:
+        printer(
+            f"RESTORED | open {trade.trade_id} | qty {trade.quantity} | entry {trade.entry_price:g} "
+            f"| stop {trade.stop:g} | target {trade.target:g} | closed today {report.closed_today}"
+        )
+        if trade.instrument not in option_tokens:
+            printer(f"RESTORED warning: {trade.instrument} is not in the current chain; "
+                    "its exit waits until the leg is quoted again")
+    elif report.closed_today:
+        printer(f"RESTORED | no open trade | closed today {report.closed_today}")
+    for stale in report.unresolved:
+        printer(f"UNRESOLVED | {stale.trade_id} from an earlier day has no recorded exit; "
+                "it was not restored and no exit price was invented")
+
+    def save(t: PaperTrade) -> None:
+        store.save_paper_trade(
+            strategy.strategy_id, t.trade_id, t.entry_time, t.exit_time is None, trade_to_dict(t)
+        )
+
+    strategy.on_trade = save
+
+
 def build_s01(
     contracts_for_expiry: Callable[[date], list[dict[str, str]]],
     on_audit: Callable[[AuditRecord], None],
@@ -171,8 +231,10 @@ async def run_paper_s01(
     historical: HistoricalSource | None = None,
     spot_history_code: str | None = None,
     status_every_seconds: float = 60.0,
+    raw_retention_days: int | None = None,
 ) -> S01Strategy:
     session_date = today or datetime.now(IST).date()
+    apply_retention(store, raw_retention_days, datetime.now(UTC), printer)
     expiry = nearest_listed_expiry(await chain_source.get_expiries(), session_date)
     first_chain = await chain_source.get_option_chain(expiry)
     option_tokens = chain_option_tokens(first_chain)
@@ -223,6 +285,7 @@ async def run_paper_s01(
             printer(f"BACKFILL problem: {problem}")
 
     strategy = build_s01(contracts_for_expiry, on_audit, slippage_bps)
+    restore_position(strategy, store, session_date, option_tokens, printer)
     used = strategy.warm_up(warm_up_candles(store, option_tokens))
     printer(
         f"S01 PAPER | expiry {expiry} | {len(option_tokens)} option legs subscribed | "

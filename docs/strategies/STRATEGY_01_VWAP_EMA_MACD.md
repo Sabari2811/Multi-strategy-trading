@@ -103,3 +103,8 @@
 - Every S01 decision is saved to the SQLite `strategy_audit` table and printed. Simulated fills only.
 - Storage note: every chain snapshot is persisted as a raw market event; at a 2 s poll this is roughly 300 MB a day. A 5 s poll cuts it to about 120 MB.
 - Slippage uses the existing paper default of 5 bps on top of the ask; no S01-specific value has been decided.
+
+## Restart recovery and proposed market-based stop (2026-12-11)
+- Simulated trades are saved in `paper_trades`. A restart restores today's open trade, the cooldown and the daily count. An open trade from an earlier day is printed as UNRESOLVED and is not restored.
+- The approved stop is still a fixed 1.5x option ATR(14). The proposed volatility rule is in `strategies/s01_stop.py`: spot 15m ATR(14) is compared with its 125-candle median. A ratio below 0.8 gives 1.25x, 0.8 to 1.2 gives 1.5x and above 1.2 gives 2.0x, still within the Rs 4,000 cap. It is off unless adopted.
+- Compare on recorded sessions: `python main.py --compare-s01-stops 2026-12-12` or a range `2026-12-12:2026-12-19`. Only days with a `--paper-s01` run have data.

@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -87,6 +88,15 @@ class SQLiteAuditStore:
             );
             CREATE INDEX IF NOT EXISTS idx_candles_time
                 ON candles(timeframe, timestamp);
+            CREATE TABLE IF NOT EXISTS paper_trades (
+                trade_id TEXT PRIMARY KEY,
+                strategy_id TEXT NOT NULL,
+                entry_time TEXT NOT NULL,
+                is_open INTEGER NOT NULL,
+                payload_json TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_paper_trades_strategy
+                ON paper_trades(strategy_id, entry_time);
             """
         )
         self._migrate_candle_volume_nullable()
@@ -264,18 +274,22 @@ class SQLiteAuditStore:
         return cursor.rowcount == 1
 
     def load_candles(
-        self, instrument: str, timeframe: str, *, limit: int = 500
+        self, instrument: str, timeframe: str, *, limit: int = 500,
+        before: datetime | None = None,
     ) -> list[Candle]:
-        """Load the most recent candles in chronological order."""
+        """Load the most recent candles (starting before ``before``) in chronological order."""
         if not instrument.strip() or not timeframe.strip():
             raise ValueError("instrument and timeframe are required")
         if limit < 1 or limit > 100_000:
             raise ValueError("limit must be between 1 and 100000")
+        if before is not None and before.utcoffset() is None:
+            raise ValueError("before must be timezone-aware")
+        cutoff = "9999" if before is None else before.astimezone(UTC).isoformat()
         rows = self._connection.execute(
             """SELECT instrument, timeframe, timestamp, open, high, low, close, volume
-            FROM candles WHERE instrument = ? AND timeframe = ?
+            FROM candles WHERE instrument = ? AND timeframe = ? AND timestamp < ?
             ORDER BY timestamp DESC LIMIT ?""",
-            (instrument, timeframe, limit),
+            (instrument, timeframe, cutoff, limit),
         ).fetchall()
         return [
             Candle(
@@ -286,6 +300,65 @@ class SQLiteAuditStore:
             )
             for row in reversed(rows)
         ]
+
+    def iter_market_events(self, start: datetime, end: datetime) -> Iterator[MarketEvent]:
+        """Stored events received in [start, end), in the order they were stored."""
+        if start.utcoffset() is None or end.utcoffset() is None:
+            raise ValueError("start and end must be timezone-aware")
+        cursor = self._connection.execute(
+            """SELECT event_id, event_timestamp, instrument, payload_json FROM market_events
+            WHERE event_timestamp >= ? AND event_timestamp < ? ORDER BY rowid""",
+            (start.astimezone(UTC).isoformat(), end.astimezone(UTC).isoformat()),
+        )
+        for event_id, timestamp, instrument, payload in cursor:
+            yield MarketEvent(event_id, datetime.fromisoformat(timestamp), instrument,
+                              json.loads(payload))
+
+    def prune_market_events(self, older_than: datetime) -> int:
+        """Permanently delete raw ticks and chain snapshots received before ``older_than``.
+
+        Candles, trades, signals, fills and the strategy audit log are never
+        touched. Freed pages are reused by SQLite; the file does not shrink.
+        """
+        if older_than.tzinfo is None or older_than.utcoffset() is None:
+            raise ValueError("older_than must be timezone-aware")
+        cursor = self._connection.execute(
+            "DELETE FROM market_events WHERE event_timestamp < ?",
+            (older_than.astimezone(UTC).isoformat(),),
+        )
+        self._connection.commit()
+        return cursor.rowcount
+
+    def size_bytes(self) -> int:
+        page_count = self._connection.execute("PRAGMA page_count").fetchone()[0]
+        page_size = self._connection.execute("PRAGMA page_size").fetchone()[0]
+        return int(page_count) * int(page_size)
+
+    def save_paper_trade(
+        self, strategy_id: str, trade_id: str, entry_time: datetime, is_open: bool,
+        payload: dict[str, Any],
+    ) -> None:
+        """Insert or update one simulated trade so a restart can pick it up."""
+        if entry_time.tzinfo is None or entry_time.utcoffset() is None:
+            raise ValueError("trade entry_time must be timezone-aware")
+        self._connection.execute(
+            """INSERT INTO paper_trades (trade_id, strategy_id, entry_time, is_open, payload_json)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(trade_id) DO UPDATE SET
+                is_open = excluded.is_open, payload_json = excluded.payload_json""",
+            (
+                trade_id, strategy_id, entry_time.astimezone(UTC).isoformat(), int(is_open),
+                json.dumps(payload, sort_keys=True, default=str),
+            ),
+        )
+        self._connection.commit()
+
+    def load_paper_trades(self, strategy_id: str) -> list[dict[str, Any]]:
+        rows = self._connection.execute(
+            "SELECT payload_json FROM paper_trades WHERE strategy_id = ? ORDER BY entry_time",
+            (strategy_id,),
+        ).fetchall()
+        return [json.loads(row[0]) for row in rows]
 
     def close(self) -> None:
         self._connection.close()

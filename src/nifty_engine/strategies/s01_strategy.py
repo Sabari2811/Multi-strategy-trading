@@ -51,6 +51,7 @@ from nifty_engine.strategies.s01_contract import (
 )
 from nifty_engine.strategies.s01_filter import S01EntryFilter
 from nifty_engine.strategies.s01_position import EntryRejection, PaperTrade, S01PaperPosition
+from nifty_engine.strategies.s01_stop import VolatilityStopRule
 from nifty_engine.strategy import Strategy
 
 
@@ -76,6 +77,7 @@ class _PendingEntry:
     lot_size: int | None = None
     atr: float | None = None
     reward_to_risk: float | None = None
+    atr_multiplier: float | None = None
 
 
 def candle_end(candle: Candle) -> datetime:
@@ -94,6 +96,8 @@ class S01Strategy(Strategy):
     atr_book: OptionATRBook = field(default_factory=OptionATRBook)
     audit: list[AuditRecord] = field(default_factory=list)
     on_audit: Callable[[AuditRecord], None] | None = None
+    on_trade: Callable[[PaperTrade], None] | None = None  # entry and exit, for restarts
+    stop_rule: VolatilityStopRule | None = None  # None = approved fixed multiplier
     _pending: _PendingEntry | None = None
     _last_candle: dict[tuple[str, str], datetime] = field(default_factory=dict)
 
@@ -122,6 +126,8 @@ class S01Strategy(Strategy):
             if candle.instrument == self.signals.config.spot_instrument:
                 if candle.timeframe == "15m":
                     self.entry_filter.on_candle(candle)
+                    if self.stop_rule is not None:
+                        self.stop_rule.on_candle(candle)
                 elif candle.timeframe == self.signals.config.timeframe:
                     self.signals.on_candle(candle)
             elif candle.instrument.startswith("NFO:") and candle.timeframe == "5m":
@@ -151,6 +157,8 @@ class S01Strategy(Strategy):
         if candle.instrument == self.signals.config.spot_instrument:
             if candle.timeframe == "15m":
                 self.entry_filter.on_candle(candle)
+                if self.stop_rule is not None:
+                    self.stop_rule.on_candle(candle)
                 return None
             for event in self.signals.on_candle(candle):
                 self._log(arrived, event.kind.value, direction=event.direction.value)
@@ -251,6 +259,15 @@ class S01Strategy(Strategy):
             reason = "ATR_UNAVAILABLE" if isinstance(exc, ATRUnavailable) else "NO_INSTRUMENT"
             self._skip(event.timestamp, reason, error=str(exc))
             return
+        stop_detail: dict[str, Any] = {}
+        if self.stop_rule is not None:
+            stop = self.stop_rule.choose()
+            if stop is None:
+                self._skip(event.timestamp, "STOP_RULE_NOT_READY")
+                return
+            pending.atr_multiplier = stop.multiplier
+            stop_detail = {"atr_multiplier": stop.multiplier, "volatility_ratio": stop.ratio,
+                           "volatility_regime": stop.regime}
         pending.instrument, pending.lot_size, pending.atr = (
             instrument.token, instrument.lot_size, atr,
         )
@@ -264,7 +281,7 @@ class S01Strategy(Strategy):
             event.timestamp, "CONTRACT_SELECTED",
             instrument=instrument.token, strike=choice.strike,
             option_type=choice.option_type.value, delta=choice.delta,
-            expiry=choice.expiry.isoformat(), atr=atr,
+            expiry=choice.expiry.isoformat(), atr=atr, **stop_detail,
         )
 
     def _on_quote(self, event: MarketEvent) -> None:
@@ -288,10 +305,13 @@ class S01Strategy(Strategy):
                 confirmation_closed_at=pending.closed_at,
                 quote=quote,
                 reward_to_risk=pending.reward_to_risk,
+                atr_multiplier=pending.atr_multiplier,
             )
             if isinstance(result, EntryRejection):
                 self._skip(when, result.value)
             else:
+                if self.on_trade is not None:
+                    self.on_trade(result)
                 self._log(
                     when, "ENTRY_FILLED", trade_id=result.trade_id,
                     instrument=result.instrument, quantity=result.quantity,
@@ -317,6 +337,8 @@ class S01Strategy(Strategy):
     def _record_exit(self, closed: PaperTrade | None) -> None:
         if closed is None or closed.exit_time is None or closed.exit_reason is None:
             return
+        if self.on_trade is not None:
+            self.on_trade(closed)
         self._log(
             closed.exit_time, f"EXIT_{closed.exit_reason.value}", trade_id=closed.trade_id,
             price=closed.exit_price, net_pnl_inr=closed.net_pnl_inr,
