@@ -19,7 +19,13 @@ from collections.abc import AsyncIterator, Callable, Sequence
 from datetime import UTC, date, datetime
 from typing import Any, Protocol
 
-from nifty_engine.backfill import BackfillTarget, HistoricalSource, backfill_candles
+from nifty_engine.backfill import (
+    SPOT_HISTORY_CANDIDATES,
+    BackfillTarget,
+    HistoricalSource,
+    backfill_candles,
+    resolve_spot_history_code,
+)
 from nifty_engine.engine import ParallelStrategyEngine
 from nifty_engine.execution import PaperExecutionEngine
 from nifty_engine.indicators import IST
@@ -99,11 +105,15 @@ class StatusProvider(MarketDataProvider):
         )
 
 
-def backfill_targets(spot_history_code: str, option_tokens: Sequence[str]) -> list[BackfillTarget]:
-    targets = [
-        BackfillTarget(spot_history_code, NIFTY_SPOT_TOKEN, "5m"),
-        BackfillTarget(spot_history_code, NIFTY_SPOT_TOKEN, "15m"),
-    ]
+def backfill_targets(
+    spot_history_code: str | None, option_tokens: Sequence[str]
+) -> list[BackfillTarget]:
+    targets = []
+    if spot_history_code:
+        targets += [
+            BackfillTarget(spot_history_code, NIFTY_SPOT_TOKEN, "5m"),
+            BackfillTarget(spot_history_code, NIFTY_SPOT_TOKEN, "15m"),
+        ]
     targets += [
         BackfillTarget(f"NFO_{token.removeprefix('NFO:')}", token, "5m") for token in option_tokens
     ]
@@ -159,7 +169,7 @@ async def run_paper_s01(
     printer: Callable[[str], None] = print,
     today: date | None = None,
     historical: HistoricalSource | None = None,
-    spot_history_code: str = "NSE_40000001",
+    spot_history_code: str | None = None,
     status_every_seconds: float = 60.0,
 ) -> S01Strategy:
     session_date = today or datetime.now(IST).date()
@@ -185,9 +195,21 @@ async def run_paper_s01(
         printer(f"[S01 {local}] {record.kind} {record.detail}")
 
     if historical is not None:
+        now = datetime.now(UTC)
+        candidates = [spot_history_code] if spot_history_code else list(SPOT_HISTORY_CANDIDATES)
+        try:
+            spot_price = float(first_chain.get("underlying_ltp"))
+        except (TypeError, ValueError):
+            spot_price = float("nan")
+        resolution = await resolve_spot_history_code(historical, candidates, spot_price, now=now)
+        if resolution.code:
+            printer(f"SPOT HISTORY | using {resolution.code}")
+        else:
+            printer("SPOT HISTORY | no code matched; spot warms from live candles only")
+            for attempt in resolution.attempts:
+                printer(f"SPOT HISTORY tried {attempt}")
         report = await backfill_candles(
-            historical, store, backfill_targets(spot_history_code, option_tokens),
-            now=datetime.now(UTC),
+            historical, store, backfill_targets(resolution.code, option_tokens), now=now,
         )
         spot_5m = report.stored.get((NIFTY_SPOT_TOKEN, "5m"), 0)
         spot_15m = report.stored.get((NIFTY_SPOT_TOKEN, "15m"), 0)

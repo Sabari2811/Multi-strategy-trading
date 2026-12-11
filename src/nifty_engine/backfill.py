@@ -154,3 +154,62 @@ def _non_negative_number(value: Any) -> bool:
         and isfinite(value)
         and value >= 0
     )
+
+
+# INDstocks does not document which REST scrip code serves NIFTY 50 index
+# candles. These are tried in order, one request each (an unknown prefix could
+# fail a whole batch). A code is only accepted when its latest completed 15m
+# close is close to the option chain's own underlying price, so a code that
+# returns some other instrument's candles is never used.
+SPOT_HISTORY_CANDIDATES = ("NIDX_40000001", "NIDX_26000", "NSE_40000001", "NSE_26000")
+SPOT_MATCH_TOLERANCE = 0.01
+
+
+@dataclass(slots=True)
+class SpotCodeResolution:
+    code: str | None
+    attempts: list[str] = field(default_factory=list)  # "<code>: <outcome>" per try
+
+
+async def resolve_spot_history_code(
+    source: HistoricalSource,
+    candidates: Sequence[str],
+    spot_price: float,
+    *,
+    now: datetime,
+    lookback: timedelta = timedelta(days=7),
+    tolerance: float = SPOT_MATCH_TOLERANCE,
+    pause_seconds: float = 0.25,
+) -> SpotCodeResolution:
+    """Pick the first candidate whose latest completed 15m close matches ``spot_price``."""
+    if not (isfinite(spot_price) and spot_price > 0):
+        return SpotCodeResolution(None, ["no valid underlying price to check against"])
+    resolution = SpotCodeResolution(None)
+    end_ms = int(now.timestamp() * 1000)
+    start_ms = int((now - lookback).timestamp() * 1000)
+    for index, code in enumerate(dict.fromkeys(c.strip() for c in candidates if c.strip())):
+        if index:
+            await asyncio.sleep(pause_seconds)
+        try:
+            data = await source.get_historical_candles([code], "15minute", start_ms, end_ms)
+        except (RuntimeError, ValueError) as exc:
+            resolution.attempts.append(f"{code}: request failed ({exc})")
+            continue
+        entry = data.get(code) if isinstance(data, dict) else None
+        candles, _ = parse_candles(
+            entry.get("candles") if isinstance(entry, dict) else None, code, "15m", now
+        )
+        if not candles:
+            resolution.attempts.append(f"{code}: no candles")
+            continue
+        last = max(candles, key=lambda c: c.timestamp).close
+        gap = abs(last - spot_price) / spot_price
+        if gap > tolerance:
+            resolution.attempts.append(
+                f"{code}: last close {last:g} does not match spot {spot_price:g}"
+            )
+            continue
+        resolution.attempts.append(f"{code}: last close {last:g} matches spot {spot_price:g}")
+        resolution.code = code
+        return resolution
+    return resolution

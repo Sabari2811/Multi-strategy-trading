@@ -241,7 +241,7 @@ async def run_paper_s01_live(max_events: int | None) -> int:
                 store,
                 max_events=max_events,
                 historical=provider,
-                spot_history_code=os.getenv("NIFTY_HISTORICAL_SCRIP", "NSE_40000001"),
+                spot_history_code=os.getenv("NIFTY_HISTORICAL_SCRIP") or None,
             )
         return 0
     except (IndstocksError, IndstocksWebSocketError, ValueError) as exc:
