@@ -307,9 +307,9 @@ async def compare_s01_stops(days: str) -> int:
 
 
 def _retention_days() -> int | None:
-    """RAW_EVENT_RETENTION_DAYS; unset or "all" keeps every raw event."""
-    value = os.getenv("RAW_EVENT_RETENTION_DAYS", "").strip().lower()
-    if value in {"", "all"}:
+    """RAW_EVENT_RETENTION_DAYS: default 7 (user decision 2026-12-11); "all" keeps everything."""
+    value = os.getenv("RAW_EVENT_RETENTION_DAYS", "7").strip().lower()
+    if value == "all":
         return None
     return int(value)
 
