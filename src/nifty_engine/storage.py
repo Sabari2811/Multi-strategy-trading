@@ -87,6 +87,15 @@ class SQLiteAuditStore:
             );
             CREATE INDEX IF NOT EXISTS idx_candles_time
                 ON candles(timeframe, timestamp);
+            CREATE TABLE IF NOT EXISTS paper_trades (
+                trade_id TEXT PRIMARY KEY,
+                strategy_id TEXT NOT NULL,
+                entry_time TEXT NOT NULL,
+                is_open INTEGER NOT NULL,
+                payload_json TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_paper_trades_strategy
+                ON paper_trades(strategy_id, entry_time);
             """
         )
         self._migrate_candle_volume_nullable()
@@ -286,6 +295,52 @@ class SQLiteAuditStore:
             )
             for row in reversed(rows)
         ]
+
+    def prune_market_events(self, older_than: datetime) -> int:
+        """Permanently delete raw ticks and chain snapshots received before ``older_than``.
+
+        Candles, trades, signals, fills and the strategy audit log are never
+        touched. Freed pages are reused by SQLite; the file does not shrink.
+        """
+        if older_than.tzinfo is None or older_than.utcoffset() is None:
+            raise ValueError("older_than must be timezone-aware")
+        cursor = self._connection.execute(
+            "DELETE FROM market_events WHERE event_timestamp < ?",
+            (older_than.astimezone(UTC).isoformat(),),
+        )
+        self._connection.commit()
+        return cursor.rowcount
+
+    def size_bytes(self) -> int:
+        page_count = self._connection.execute("PRAGMA page_count").fetchone()[0]
+        page_size = self._connection.execute("PRAGMA page_size").fetchone()[0]
+        return int(page_count) * int(page_size)
+
+    def save_paper_trade(
+        self, strategy_id: str, trade_id: str, entry_time: datetime, is_open: bool,
+        payload: dict[str, Any],
+    ) -> None:
+        """Insert or update one simulated trade so a restart can pick it up."""
+        if entry_time.tzinfo is None or entry_time.utcoffset() is None:
+            raise ValueError("trade entry_time must be timezone-aware")
+        self._connection.execute(
+            """INSERT INTO paper_trades (trade_id, strategy_id, entry_time, is_open, payload_json)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(trade_id) DO UPDATE SET
+                is_open = excluded.is_open, payload_json = excluded.payload_json""",
+            (
+                trade_id, strategy_id, entry_time.astimezone(UTC).isoformat(), int(is_open),
+                json.dumps(payload, sort_keys=True, default=str),
+            ),
+        )
+        self._connection.commit()
+
+    def load_paper_trades(self, strategy_id: str) -> list[dict[str, Any]]:
+        rows = self._connection.execute(
+            "SELECT payload_json FROM paper_trades WHERE strategy_id = ? ORDER BY entry_time",
+            (strategy_id,),
+        ).fetchall()
+        return [json.loads(row[0]) for row in rows]
 
     def close(self) -> None:
         self._connection.close()

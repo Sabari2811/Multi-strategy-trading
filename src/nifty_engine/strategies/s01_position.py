@@ -25,13 +25,18 @@ quantity plus entry and exit fees) exceeds ``max_loss_per_trade_inr`` is
 rejected. Entries before 09:30 IST (earliest_entry_time), at or after
 the forced-exit time, or inside the cooldown after the last exit (when a
 cooldown is configured) are rejected.
-Restart recovery of an open position is not implemented yet.
+Restart recovery: ``trade_to_dict``/``trade_from_dict`` round-trip a trade
+through storage, and ``restore`` rebuilds today's state (the open trade, the
+closed trades for the cooldown, and the daily trade count) on a fresh
+position. An open trade from an earlier day has no recorded exit; it is
+reported as unresolved and never closed at an invented price.
 """
 
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from enum import StrEnum
 from math import isfinite
+from typing import Any
 
 from nifty_engine.execution import PaperExecutionEngine, SimulatedQuote
 from nifty_engine.indicators import IST
@@ -117,6 +122,61 @@ class PaperTrade:
         return (self.exit_price - self.entry_price) * self.quantity - self.fees_inr
 
 
+def trade_to_dict(trade: PaperTrade) -> dict[str, Any]:
+    return {
+        "trade_id": trade.trade_id,
+        "instrument": trade.instrument,
+        "direction": trade.direction.value,
+        "quantity": trade.quantity,
+        "entry_time": trade.entry_time.isoformat(),
+        "entry_price": trade.entry_price,
+        "atr": trade.atr,
+        "stop": trade.stop,
+        "target": trade.target,
+        "exit_time": trade.exit_time.isoformat() if trade.exit_time else None,
+        "exit_price": trade.exit_price,
+        "exit_reason": trade.exit_reason.value if trade.exit_reason else None,
+        "fees_inr": trade.fees_inr,
+    }
+
+
+def trade_from_dict(data: dict[str, Any]) -> PaperTrade:
+    """Rebuild a stored trade; raises ValueError/KeyError/TypeError on bad rows."""
+    entry_time = datetime.fromisoformat(data["entry_time"])
+    exit_time = datetime.fromisoformat(data["exit_time"]) if data.get("exit_time") else None
+    for when in (entry_time, exit_time):
+        if when is not None and when.utcoffset() is None:
+            raise ValueError("stored trade times must be timezone-aware")
+    trade = PaperTrade(
+        trade_id=str(data["trade_id"]),
+        instrument=str(data["instrument"]),
+        direction=Direction(data["direction"]),
+        quantity=int(data["quantity"]),
+        entry_time=entry_time,
+        entry_price=float(data["entry_price"]),
+        atr=float(data["atr"]),
+        stop=float(data["stop"]),
+        target=float(data["target"]),
+        exit_time=exit_time,
+        exit_price=None if data.get("exit_price") is None else float(data["exit_price"]),
+        exit_reason=ExitReason(data["exit_reason"]) if data.get("exit_reason") else None,
+        fees_inr=float(data.get("fees_inr", 0.0)),
+    )
+    prices = (trade.entry_price, trade.stop, trade.target)
+    if trade.quantity < 1 or not all(isfinite(p) and p > 0 for p in prices):
+        raise ValueError("stored trade has invalid quantity or prices")
+    if (trade.exit_time is None) != (trade.exit_price is None):
+        raise ValueError("stored trade has an exit time without a price, or the reverse")
+    return trade
+
+
+@dataclass(frozen=True, slots=True)
+class RestoreReport:
+    open_trade: PaperTrade | None
+    closed_today: int
+    unresolved: list[PaperTrade]
+
+
 @dataclass(slots=True)
 class S01PaperPosition:
     config: S01PositionConfig
@@ -130,6 +190,23 @@ class S01PaperPosition:
     @property
     def state(self) -> PositionState:
         return PositionState.OPEN if self.open_trade else PositionState.FLAT
+
+    def restore(self, trades: list[PaperTrade], today: date) -> RestoreReport:
+        """Rebuild today's state after a restart. Only on a fresh, flat position."""
+        if self.open_trade is not None or self.closed_trades or self._trades_today:
+            raise ValueError("restore only applies to a fresh position")
+        todays = [t for t in trades if t.entry_time.astimezone(IST).date() == today]
+        unresolved = [t for t in trades if t not in todays and t.exit_time is None]
+        open_trades = [t for t in todays if t.exit_time is None]
+        if len(open_trades) > 1:
+            raise ValueError("more than one open S01 trade stored for today")
+        closed = sorted((t for t in todays if t.exit_time is not None),
+                        key=lambda t: t.exit_time)  # type: ignore[arg-type,return-value]
+        self.closed_trades.extend(closed)
+        if todays:
+            self._trades_today[today] = len(todays)
+        self.open_trade = open_trades[0] if open_trades else None
+        return RestoreReport(self.open_trade, len(closed), unresolved)
 
     def _after_exit_time(self, when: datetime) -> bool:
         return when.astimezone(IST).time() >= self.config.forced_exit_time

@@ -242,6 +242,7 @@ async def run_paper_s01_live(max_events: int | None) -> int:
                 max_events=max_events,
                 historical=provider,
                 spot_history_code=os.getenv("NIFTY_HISTORICAL_SCRIP") or None,
+                raw_retention_days=_retention_days(),
             )
         return 0
     except (IndstocksError, IndstocksWebSocketError, ValueError) as exc:
@@ -255,6 +256,14 @@ async def run_paper_s01_live(max_events: int | None) -> int:
             print(f"S01 simulated trades closed: {len(trades)} | net P&L INR {pnl:.2f}")
         if store is not None:
             store.close()
+
+
+def _retention_days() -> int | None:
+    """RAW_EVENT_RETENTION_DAYS; unset or "all" keeps every raw event."""
+    value = os.getenv("RAW_EVENT_RETENTION_DAYS", "").strip().lower()
+    if value in {"", "all"}:
+        return None
+    return int(value)
 
 
 def main() -> int:

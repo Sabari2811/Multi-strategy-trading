@@ -94,6 +94,7 @@ class S01Strategy(Strategy):
     atr_book: OptionATRBook = field(default_factory=OptionATRBook)
     audit: list[AuditRecord] = field(default_factory=list)
     on_audit: Callable[[AuditRecord], None] | None = None
+    on_trade: Callable[[PaperTrade], None] | None = None  # entry and exit, for restarts
     _pending: _PendingEntry | None = None
     _last_candle: dict[tuple[str, str], datetime] = field(default_factory=dict)
 
@@ -292,6 +293,8 @@ class S01Strategy(Strategy):
             if isinstance(result, EntryRejection):
                 self._skip(when, result.value)
             else:
+                if self.on_trade is not None:
+                    self.on_trade(result)
                 self._log(
                     when, "ENTRY_FILLED", trade_id=result.trade_id,
                     instrument=result.instrument, quantity=result.quantity,
@@ -317,6 +320,8 @@ class S01Strategy(Strategy):
     def _record_exit(self, closed: PaperTrade | None) -> None:
         if closed is None or closed.exit_time is None or closed.exit_reason is None:
             return
+        if self.on_trade is not None:
+            self.on_trade(closed)
         self._log(
             closed.exit_time, f"EXIT_{closed.exit_reason.value}", trade_id=closed.trade_id,
             price=closed.exit_price, net_pnl_inr=closed.net_pnl_inr,
