@@ -6,16 +6,20 @@ Two read-only sources are merged into one persisted stream:
 * the LTP WebSocket for NIFTY spot and every option leg in the first chain
   snapshot, so completed option candles exist for ATR(14).
 
-Completed candles already in SQLite warm up MACD, ADX/EMA and option ATR
-before live data starts. Every S01 decision is written to the
+Before live data starts, completed historical candles (spot 5m and 15m, and
+5m for every subscribed option leg, up to 7 days back) are backfilled into
+SQLite, then every stored completed candle warms up MACD, ADX/EMA and
+option ATR. A status line is printed about once a minute. Every S01 decision is written to the
 ``strategy_audit`` table and printed. All fills are simulated; this module
 has no order placement path.
 """
 
+import time
 from collections.abc import AsyncIterator, Callable, Sequence
 from datetime import UTC, date, datetime
 from typing import Any, Protocol
 
+from nifty_engine.backfill import BackfillTarget, HistoricalSource, backfill_candles
 from nifty_engine.engine import ParallelStrategyEngine
 from nifty_engine.execution import PaperExecutionEngine
 from nifty_engine.indicators import IST
@@ -48,6 +52,62 @@ class ChainSource(Protocol):
     async def get_option_chain(self, expiry: str) -> dict[str, Any]: ...
 
     async def get_instruments(self, source: str = "fno") -> list[dict[str, str]]: ...
+
+
+class StatusProvider(MarketDataProvider):
+    """Pass events through unchanged; print a status line about once a minute."""
+
+    def __init__(
+        self,
+        inner: MarketDataProvider,
+        strategy: S01Strategy,
+        printer: Callable[[str], None],
+        every_seconds: float,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._inner, self._strategy, self._printer = inner, strategy, printer
+        self._every, self._clock = every_seconds, clock
+        self.ticks = 0
+        self.chains = 0
+
+    async def stream(self) -> AsyncIterator[MarketEvent]:
+        source = self._inner.stream()
+        next_at = self._clock() + self._every
+        try:
+            async for event in source:
+                if event.payload.get("mode") == "ltp":
+                    self.ticks += 1
+                elif event.payload.get("kind") == "option_chain":
+                    self.chains += 1
+                if self._clock() >= next_at:
+                    next_at = self._clock() + self._every
+                    self._printer(self.line())
+                yield event
+        finally:
+            close = getattr(source, "aclose", None)
+            if close is not None:
+                await close()
+
+    def line(self) -> str:
+        r = self._strategy.readiness()
+        local = datetime.now(IST).strftime("%H:%M:%S")
+        return (
+            f"[STATUS {local}] ticks {self.ticks} | chain snapshots {self.chains} | "
+            f"setups ready {r['setups']} | filter ready {r['filter']} | "
+            f"warm option ATR {r['warm_option_atr']} | position {r['position']} | "
+            f"trades closed {r['trades_closed']}"
+        )
+
+
+def backfill_targets(spot_history_code: str, option_tokens: Sequence[str]) -> list[BackfillTarget]:
+    targets = [
+        BackfillTarget(spot_history_code, NIFTY_SPOT_TOKEN, "5m"),
+        BackfillTarget(spot_history_code, NIFTY_SPOT_TOKEN, "15m"),
+    ]
+    targets += [
+        BackfillTarget(f"NFO_{token.removeprefix('NFO:')}", token, "5m") for token in option_tokens
+    ]
+    return targets
 
 
 def chain_option_tokens(chain: dict[str, Any]) -> list[str]:
@@ -98,6 +158,9 @@ async def run_paper_s01(
     max_events: int | None = None,
     printer: Callable[[str], None] = print,
     today: date | None = None,
+    historical: HistoricalSource | None = None,
+    spot_history_code: str = "NSE_40000001",
+    status_every_seconds: float = 60.0,
 ) -> S01Strategy:
     session_date = today or datetime.now(IST).date()
     expiry = nearest_listed_expiry(await chain_source.get_expiries(), session_date)
@@ -121,16 +184,38 @@ async def run_paper_s01(
         local = record.time.astimezone(IST).strftime("%H:%M:%S")
         printer(f"[S01 {local}] {record.kind} {record.detail}")
 
+    if historical is not None:
+        report = await backfill_candles(
+            historical, store, backfill_targets(spot_history_code, option_tokens),
+            now=datetime.now(UTC),
+        )
+        spot_5m = report.stored.get((NIFTY_SPOT_TOKEN, "5m"), 0)
+        spot_15m = report.stored.get((NIFTY_SPOT_TOKEN, "15m"), 0)
+        options = sum(n for (inst, _), n in report.stored.items() if inst != NIFTY_SPOT_TOKEN)
+        printer(
+            f"BACKFILL | new spot 5m {spot_5m} | new spot 15m {spot_15m} | "
+            f"new option 5m {options} | skipped {report.skipped} | "
+            f"missing {len(report.missing)} | failed requests {len(report.failed_requests)}"
+        )
+        for problem in (report.missing + report.failed_requests)[:5]:
+            printer(f"BACKFILL problem: {problem}")
+
     strategy = build_s01(contracts_for_expiry, on_audit, slippage_bps)
     used = strategy.warm_up(warm_up_candles(store, option_tokens))
     printer(
         f"S01 PAPER | expiry {expiry} | {len(option_tokens)} option legs subscribed | "
         f"{used} stored candles used for warm-up | started {datetime.now(UTC).isoformat()}"
     )
+    readiness = strategy.readiness()
+    printer(
+        f"WARM-UP | setups ready {readiness['setups']} | filter ready {readiness['filter']} | "
+        f"warm option ATR {readiness['warm_option_atr']}"
+    )
 
-    provider = MergedMarketDataProvider(
+    merged = MergedMarketDataProvider(
         [chain_source, price_stream_factory([NIFTY_SPOT_TOKEN, *option_tokens])]  # type: ignore[list-item]
     )
+    provider = StatusProvider(merged, strategy, printer, status_every_seconds)
     engine = ParallelStrategyEngine([StrategyWorker(strategy)])
     await run_paper_runtime(provider, store, engine, max_events=max_events)
     return strategy

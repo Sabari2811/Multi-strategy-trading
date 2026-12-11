@@ -61,6 +61,10 @@ class OptionATRBook:
         self._atr: dict[str, ATR] = {}
         self._last_start: dict[str, datetime] = {}
 
+    @property
+    def warm_instruments(self) -> int:
+        return sum(1 for atr in self._atr.values() if atr.ready)
+
     def track(self, instrument: str) -> None:
         if not instrument.startswith("NFO:"):
             raise ValueError("only NFO option instruments are tracked")

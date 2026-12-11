@@ -162,6 +162,11 @@ class S01SignalEngine:
         self._last_start: datetime | None = None
         self._interval = timedelta(minutes=5)
 
+    @property
+    def ready(self) -> bool:
+        """EMA(21) and MACD(12,26,9) are warm, so setups can be detected."""
+        return self._ema_slow.ready and self._macd.ready
+
     def on_candle(self, candle: Candle) -> list[S01Event]:
         if candle.instrument != self.config.spot_instrument:
             return []

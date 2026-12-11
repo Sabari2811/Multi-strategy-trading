@@ -245,3 +245,13 @@ This log records user requirements, explicit decisions, implementation milestone
 - Added `MergedMarketDataProvider` (bounded, propagates source failures, closes all sources), the `strategy_audit` SQLite table, S01 warm-up from stored candles with replay-safe duplicate handling, `nifty_engine.paper_s01.run_paper_s01`, and `python main.py --paper-s01 [--max-events N]`.
 - Known limits: chain snapshots persist at roughly 300 MB/day at a 2 s poll; slippage uses the existing 5 bps paper default; feed clocks differ (WebSocket provider time vs chain receive time); open positions are not recovered after a restart; not yet run against live data.
 - Local run: Ruff passed, 270 tests passed.
+
+
+### 2026-12-11 — First live S01 paper run, historical backfill and status line
+- PR #7 merged with user approval. First live run (`--paper-s01 --max-events 300`, 14:33 IST) connected, chose expiry 2026-12-15, subscribed 82 option legs plus spot and exited cleanly; 300 events was only seconds of data, so no candles or trades were expected.
+- Without stored history the ADX(14) 15m filter needs 28 candles (more than one 25-candle session). User approved a historical backfill.
+- Implemented `nifty_engine.backfill`: documented INDstocks format (`ts` open time in epoch seconds, `o/h/l/c/v`, 09:15 IST grid, 7-day intraday window, 5 codes per call). Stores only fully ended, on-grid, in-session, OHLC-consistent candles; never overwrites stored candles; reports missing codes and failed requests without stopping. Runs before warm-up in `--paper-s01`.
+- The index scrip code for historical candles is undocumented; default `NSE_40000001`, override with `NIFTY_HISTORICAL_SCRIP`.
+- Added a once-a-minute status line (ticks, chain snapshots, setup/filter readiness, warm option ATR, position). Updated the startup banner.
+- Known limit: after a mid-session start, the first live candle for the current interval is built from ticks seen since start only (pre-existing active-candle restart limitation).
+- Local run: Ruff passed, 287 tests passed.

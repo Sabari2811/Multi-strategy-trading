@@ -236,7 +236,12 @@ async def run_paper_s01_live(max_events: int | None) -> int:
         store = SQLiteAuditStore(os.getenv("DATABASE_PATH", "data/trading.sqlite3"))
         async with provider:
             strategy = await run_paper_s01(
-                provider, price_stream, store, max_events=max_events
+                provider,
+                price_stream,
+                store,
+                max_events=max_events,
+                historical=provider,
+                spot_history_code=os.getenv("NIFTY_HISTORICAL_SCRIP", "NSE_40000001"),
             )
         return 0
     except (IndstocksError, IndstocksWebSocketError, ValueError) as exc:
@@ -304,7 +309,7 @@ def main() -> int:
     print(" NIFTY MULTI-STRATEGY ENGINE | PAPER MODE")
     print("=" * 68)
     print("Execution : simulated only; broker order APIs are not implemented")
-    print("Strategies: five isolated workers are planned; signal rules are still being built")
+    print("Strategies: S01 runs in paper mode via --paper-s01; S02-S05 are not built yet")
     selected_checks = sum(
         (args.check_data, args.check_fno, args.check_stream, args.check_fno_stream, args.paper_s01)
     )

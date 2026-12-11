@@ -102,6 +102,11 @@ class S01EntryFilter:
         self._history: list[_Regime] = []
         self._baseline: dict[date, dict[tuple[float, OptionType], float]] = {}
 
+    @property
+    def ready(self) -> bool:
+        """ADX(14) and EMA(21) on spot 15m are warm."""
+        return self._adx.ready and self._ema.ready
+
     # ---------------------------------------------------------------- inputs
 
     def on_candle(self, candle: Candle) -> None:
