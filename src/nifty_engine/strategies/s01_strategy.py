@@ -27,6 +27,13 @@ OI filter, which also sets the trade's reward-to-risk (1:2 or 1:3). The chain
 snapshot and the entry quote must both
 arrive within ``max_snapshot_age`` of the confirmation candle's close;
 otherwise the entry is skipped and logged.
+
+Optional approved gates (2026-12-12): ``sweep_filter`` runs on the spot
+signal candle right after confirmation; ``volume_book`` checks the selected
+option's signal-candle volume after contract selection. Volume comes from
+``option_volume`` events (historical candles the runtime fetches through
+``request_volume``) or from candles that carry volume; until it passes, no
+quote can fill the entry.
 """
 
 from collections.abc import Callable
@@ -52,6 +59,8 @@ from nifty_engine.strategies.s01_contract import (
 from nifty_engine.strategies.s01_filter import S01EntryFilter
 from nifty_engine.strategies.s01_position import EntryRejection, PaperTrade, S01PaperPosition
 from nifty_engine.strategies.s01_stop import VolatilityStopRule
+from nifty_engine.strategies.s01_sweep import LiquiditySweepFilter
+from nifty_engine.strategies.s01_volume import OptionVolumeBook, VolumeStatus
 from nifty_engine.strategy import Strategy
 
 
@@ -78,6 +87,8 @@ class _PendingEntry:
     atr: float | None = None
     reward_to_risk: float | None = None
     atr_multiplier: float | None = None
+    volume_confirmed: bool = False
+    volume_requested: bool = False
 
 
 def candle_end(candle: Candle) -> datetime:
@@ -98,6 +109,13 @@ class S01Strategy(Strategy):
     on_audit: Callable[[AuditRecord], None] | None = None
     on_trade: Callable[[PaperTrade], None] | None = None  # entry and exit, for restarts
     stop_rule: VolatilityStopRule | None = None  # None = approved fixed multiplier
+    # Approved 2026-12-12: option volume confirmation (None = rule off) and the
+    # liquidity-sweep filter (None = filter off).
+    volume_book: OptionVolumeBook | None = None
+    # Asks the runtime to fetch the selected option's historical 5m volume:
+    # (instrument, signal candle start, deadline).
+    request_volume: Callable[[str, datetime, datetime], None] | None = None
+    sweep_filter: LiquiditySweepFilter | None = None
     _pending: _PendingEntry | None = None
     _last_candle: dict[tuple[str, str], datetime] = field(default_factory=dict)
 
@@ -130,9 +148,13 @@ class S01Strategy(Strategy):
                         self.stop_rule.on_candle(candle)
                 elif candle.timeframe == self.signals.config.timeframe:
                     self.signals.on_candle(candle)
+                    if self.sweep_filter is not None:
+                        self.sweep_filter.on_candle(candle)
             elif candle.instrument.startswith("NFO:") and candle.timeframe == "5m":
                 self.atr_book.track(candle.instrument)
                 self.atr_book.on_candle(candle)
+                if self.volume_book is not None:
+                    self.volume_book.on_candle(candle)
         tracker = getattr(self.signals, "tracker", None)
         if tracker is not None:
             tracker.pending = None
@@ -160,7 +182,10 @@ class S01Strategy(Strategy):
                 if self.stop_rule is not None:
                     self.stop_rule.on_candle(candle)
                 return None
-            for event in self.signals.on_candle(candle):
+            events = self.signals.on_candle(candle)
+            if self.sweep_filter is not None and candle.timeframe == self.signals.config.timeframe:
+                self.sweep_filter.on_candle(candle)
+            for event in events:
                 self._log(arrived, event.kind.value, direction=event.direction.value)
                 if event.kind is S01EventKind.CONFIRMED:
                     self._on_confirmed(event.direction, candle.timestamp, arrived)
@@ -168,6 +193,8 @@ class S01Strategy(Strategy):
         if candle.instrument.startswith("NFO:"):
             self.atr_book.track(candle.instrument)
             self.atr_book.on_candle(candle)
+            if self.volume_book is not None:
+                self.volume_book.on_candle(candle)
             if self.exit_source is ExitSource.CANDLES:
                 self._record_exit(self.position.on_option_candle(candle, arrived))
         return None
@@ -179,6 +206,8 @@ class S01Strategy(Strategy):
             self._on_chain(event)
         elif kind == "quote":
             self._on_quote(event)
+        elif kind == "option_volume":
+            self._on_volume(event)
         return None
 
     # ---------------------------------------------------------------- flow
@@ -187,6 +216,11 @@ class S01Strategy(Strategy):
         if self.position.open_trade is not None:
             self._skip(closed_at, EntryRejection.POSITION_OPEN.value)
             return
+        if self.sweep_filter is not None:
+            sweep = self.sweep_filter.evaluate(direction, start)
+            if not sweep.passed:
+                self._skip(closed_at, f"SWEEP_{sweep.reason.value}", **sweep.detail())
+                return
         self._pending = _PendingEntry(
             direction=direction,
             confirmation_start=start,
@@ -212,7 +246,7 @@ class S01Strategy(Strategy):
             if pending.instrument is None:
                 self._select(pending, event, snapshot)
             pending = self._pending
-            if pending is not None and pending.instrument is not None:
+            if pending is not None and pending.instrument is not None and self._volume_ok(pending):
                 leg = _leg(snapshot, pending.instrument)
                 if leg is not None and leg.bid is not None and leg.ask is not None:
                     self._handle_quote(pending.instrument, event.timestamp, leg.bid, leg.ask)
@@ -283,6 +317,58 @@ class S01Strategy(Strategy):
             option_type=choice.option_type.value, delta=choice.delta,
             expiry=choice.expiry.isoformat(), atr=atr, **stop_detail,
         )
+        self._check_volume(pending, event.timestamp)
+
+    # ---------------------------------------------------------------- volume
+
+    def _volume_ok(self, pending: _PendingEntry) -> bool:
+        return self.volume_book is None or pending.volume_confirmed
+
+    def _check_volume(self, pending: _PendingEntry, when: datetime) -> None:
+        if self.volume_book is None or pending.instrument is None:
+            return
+        check = self.volume_book.check(pending.instrument, pending.confirmation_start)
+        if check.status is VolumeStatus.PASSED:
+            pending.volume_confirmed = True
+            self._log(when, "VOLUME_CONFIRMED", instrument=pending.instrument, **check.detail())
+        elif check.status is VolumeStatus.WAITING:
+            if not pending.volume_requested:
+                pending.volume_requested = True
+                self._log(when, "VOLUME_WAITING", instrument=pending.instrument)
+                if self.request_volume is not None:
+                    self.request_volume(
+                        pending.instrument, pending.confirmation_start, pending.deadline
+                    )
+        else:
+            self._skip(
+                when, f"VOLUME_{check.status.value}", instrument=pending.instrument,
+                **check.detail(),
+            )
+
+    def _on_volume(self, event: MarketEvent) -> None:
+        if self.volume_book is None:
+            return
+        error = event.payload.get("error")
+        if error:
+            self._log(event.timestamp, "VOLUME_FETCH_FAILED", instrument=event.instrument,
+                      error=str(error))
+        for row in event.payload.get("candles") or []:
+            try:
+                start = datetime.fromisoformat(str(row["start"]))
+                if start.tzinfo is None:
+                    raise ValueError("naive start")
+                raw = row.get("volume")
+                volume = None if raw is None or isinstance(raw, bool) else float(raw)
+            except (KeyError, TypeError, ValueError):
+                continue
+            self.volume_book.record_history(event.instrument, start, volume)
+        pending = self._pending
+        if (
+            pending is not None
+            and pending.instrument == event.instrument
+            and not pending.volume_confirmed
+        ):
+            self._check_volume(pending, event.timestamp)
 
     def _on_quote(self, event: MarketEvent) -> None:
         bid, ask = event.payload.get("bid"), event.payload.get("ask")
@@ -295,6 +381,8 @@ class S01Strategy(Strategy):
         quote = SimulatedQuote(bid=bid, ask=ask, timestamp=when)
         pending = self._pending
         if pending is not None and pending.instrument == instrument:
+            if not self._volume_ok(pending):
+                return  # volume not confirmed yet; never fill on an unconfirmed setup
             assert pending.lot_size is not None and pending.atr is not None
             self._pending = None
             result = self.position.try_enter(
@@ -331,7 +419,12 @@ class S01Strategy(Strategy):
     def _expire_pending(self, now: datetime) -> None:
         pending = self._pending
         if pending is not None and now > pending.deadline:
-            reason = "NO_QUOTE_IN_TIME" if pending.instrument else "NO_CHAIN_IN_TIME"
+            if pending.instrument is None:
+                reason = "NO_CHAIN_IN_TIME"
+            elif not self._volume_ok(pending):
+                reason = "NO_VOLUME_IN_TIME"
+            else:
+                reason = "NO_QUOTE_IN_TIME"
             self._skip(pending.deadline, reason)
 
     def _record_exit(self, closed: PaperTrade | None) -> None:

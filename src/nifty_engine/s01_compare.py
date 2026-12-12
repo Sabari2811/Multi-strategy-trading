@@ -1,4 +1,13 @@
-"""Replay one recorded session through S01 with the fixed and the proposed stop rule.
+"""Replay one recorded session through S01 to compare one rule on and off.
+
+Two comparisons use it: the fixed vs the proposed stop rule
+(``--compare-s01-stops``) and the liquidity-sweep filter off vs on
+(``--compare-s01-sweep``).
+
+The option volume rule needs the ``option_volume`` events that live runs
+store from 2026-12-12 on. A recorded day without any is replayed with the
+volume rule off, and the result says so (``volume_rule`` False), because
+otherwise every entry would be skipped for missing volume.
 
 Inputs are only what the live paper run stored: raw LTP ticks and option-chain
 snapshots for the day (``market_events``, in the order they were stored) and
@@ -22,6 +31,7 @@ from nifty_engine.strategies.s01_position import PaperTrade
 from nifty_engine.strategies.s01_stop import VolatilityStopRule
 
 RULES = ("fixed 1.5x", "volatility (proposed)")
+SWEEP_RULES = ("sweep filter off", "sweep filter on")
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,6 +41,7 @@ class SessionResult:
     skips: Counter[str]
     events: int
     rejected_ticks: int
+    volume_rule: bool = True
 
     @property
     def net_pnl_inr(self) -> float:
@@ -44,6 +55,8 @@ def replay_session(
     *,
     use_volatility_stop: bool,
     slippage_bps: float = 5.0,
+    use_sweep_filter: bool = True,
+    label: str | None = None,
 ) -> SessionResult:
     start = datetime.combine(day, time(9, 0), tzinfo=IST)
     end = datetime.combine(day, time(15, 45), tzinfo=IST)
@@ -53,14 +66,22 @@ def replay_session(
         if record.kind == "ENTRY_SKIPPED":
             skips[str(record.detail.get("reason"))] += 1
 
-    strategy = build_s01(contracts_for_expiry, on_audit, slippage_bps)
+    tokens: set[str] = set()
+    has_volume = False
+    for event in store.iter_market_events(start, end):
+        kind = event.payload.get("kind")
+        if kind == "option_chain":
+            tokens.update(chain_option_tokens(event.payload))
+        elif kind == "option_volume":
+            has_volume = True
+
+    strategy = build_s01(
+        contracts_for_expiry, on_audit, slippage_bps,
+        volume_rule=has_volume, sweep_filter=use_sweep_filter,
+    )
     if use_volatility_stop:
         strategy.stop_rule = VolatilityStopRule(NIFTY_SPOT_TOKEN)
 
-    tokens: set[str] = set()
-    for event in store.iter_market_events(start, end):
-        if event.payload.get("kind") == "option_chain":
-            tokens.update(chain_option_tokens(event.payload))
     warm = store.load_candles(NIFTY_SPOT_TOKEN, "5m", limit=500, before=start)
     warm += store.load_candles(NIFTY_SPOT_TOKEN, "15m", limit=200, before=start)
     for token in sorted(tokens):
@@ -79,12 +100,18 @@ def replay_session(
             strategy.on_candle(candle)
         strategy.on_market_event(event)
         events += 1
-    rule = RULES[1] if use_volatility_stop else RULES[0]
-    return SessionResult(rule, list(strategy.position.closed_trades), skips, events, rejected)
+    rule = label or (RULES[1] if use_volatility_stop else RULES[0])
+    return SessionResult(
+        rule, list(strategy.position.closed_trades), skips, events, rejected, has_volume
+    )
 
 
-def format_results(day: date, results: list[SessionResult]) -> list[str]:
-    lines = [f"S01 STOP COMPARISON | {day.isoformat()} | simulated fills only"]
+def format_results(
+    day: date, results: list[SessionResult], title: str = "S01 STOP COMPARISON"
+) -> list[str]:
+    lines = [f"{title} | {day.isoformat()} | simulated fills only"]
+    if results and not results[0].volume_rule:
+        lines.append("  Volume rule off for this day: no option volume was recorded.")
     for r in results:
         wins = sum(1 for t in r.trades if (t.net_pnl_inr or 0) > 0)
         lines.append(

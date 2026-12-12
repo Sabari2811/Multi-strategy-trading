@@ -243,6 +243,7 @@ async def run_paper_s01_live(max_events: int | None) -> int:
                 historical=provider,
                 spot_history_code=os.getenv("NIFTY_HISTORICAL_SCRIP") or None,
                 raw_retention_days=_retention_days(),
+                sweep_filter=_sweep_filter_enabled(),
             )
         return 0
     except (IndstocksError, IndstocksWebSocketError, ValueError) as exc:
@@ -258,11 +259,21 @@ async def run_paper_s01_live(max_events: int | None) -> int:
             store.close()
 
 
-async def compare_s01_stops(days: str) -> int:
-    """Replay recorded sessions with the fixed and the proposed stop; prints a comparison."""
+async def compare_s01_stops(days: str, mode: str = "stops") -> int:
+    """Replay recorded sessions with one rule off and on; prints a comparison.
+
+    mode "stops": fixed 1.5x vs proposed volatility stop.
+    mode "sweep": liquidity-sweep filter off vs on (fixed stop in both).
+    """
     from datetime import date as date_type
 
-    from nifty_engine.s01_compare import format_results, replay_session, session_days
+    from nifty_engine.s01_compare import (
+        RULES,
+        SWEEP_RULES,
+        format_results,
+        replay_session,
+        session_days,
+    )
     from nifty_engine.storage import SQLiteAuditStore
 
     first, _, last = days.partition(":")
@@ -270,7 +281,7 @@ async def compare_s01_stops(days: str) -> int:
         start = date_type.fromisoformat(first)
         end = date_type.fromisoformat(last) if last else start
     except ValueError:
-        print("--compare-s01-stops takes YYYY-MM-DD or YYYY-MM-DD:YYYY-MM-DD")
+        print(f"--compare-s01-{mode} takes YYYY-MM-DD or YYYY-MM-DD:YYYY-MM-DD")
         return 2
     store = SQLiteAuditStore(os.getenv("DATABASE_PATH", "data/trading.sqlite3"))
     try:
@@ -287,23 +298,38 @@ async def compare_s01_stops(days: str) -> int:
                     cache[value] = []
             return cache[value]
 
+        sweep_mode = mode == "sweep"
+        labels = SWEEP_RULES if sweep_mode else RULES
+        title = "S01 SWEEP FILTER COMPARISON" if sweep_mode else "S01 STOP COMPARISON"
         totals = [0.0, 0.0]
         for day in session_days(start, end):
             results = [
-                replay_session(store, day, contracts_for_expiry, use_volatility_stop=flag)
+                replay_session(
+                    store, day, contracts_for_expiry,
+                    use_volatility_stop=False if sweep_mode else flag,
+                    use_sweep_filter=flag if sweep_mode else _sweep_filter_enabled(),
+                    label=labels[int(flag)],
+                )
                 for flag in (False, True)
             ]
-            for line in format_results(day, results):
+            for line in format_results(day, results, title):
                 print(line)
             totals = [totals[i] + results[i].net_pnl_inr for i in range(2)]
-        print(f"TOTAL net P&L INR | fixed 1.5x {totals[0]:.2f} | volatility (proposed) "
-              f"{totals[1]:.2f}")
+        print(f"TOTAL net P&L INR | {labels[0]} {totals[0]:.2f} | {labels[1]} {totals[1]:.2f}")
         return 0
     except (IndstocksError, ValueError) as exc:
         print(f"COMPARISON STOPPED: {exc}")
         return 1
     finally:
         store.close()
+
+
+def _sweep_filter_enabled() -> bool:
+    """S01_SWEEP_FILTER: "on" (default, user decision 2026-12-12) or "off"."""
+    value = os.getenv("S01_SWEEP_FILTER", "on").strip().lower()
+    if value not in ("on", "off"):
+        raise ValueError("S01_SWEEP_FILTER must be on or off")
+    return value == "on"
 
 
 def _retention_days() -> int | None:
@@ -349,6 +375,12 @@ def main() -> int:
         help="replay recorded sessions with the fixed 1.5x and the proposed volatility stop",
     )
     parser.add_argument(
+        "--compare-s01-sweep",
+        metavar="DATE[:DATE]",
+        default=None,
+        help="replay recorded sessions with the S01 liquidity-sweep filter off and on",
+    )
+    parser.add_argument(
         "--max-events",
         type=int,
         default=None,
@@ -375,12 +407,15 @@ def main() -> int:
     print("Strategies: S01 runs in paper mode via --paper-s01; S02-S05 are not built yet")
     selected_checks = sum(
         (args.check_data, args.check_fno, args.check_stream, args.check_fno_stream,
-         args.paper_s01, args.compare_s01_stops is not None)
+         args.paper_s01, args.compare_s01_stops is not None,
+         args.compare_s01_sweep is not None)
     )
     if selected_checks > 1:
         parser.error("choose only one diagnostic check at a time")
     if args.compare_s01_stops is not None:
         return asyncio.run(compare_s01_stops(args.compare_s01_stops))
+    if args.compare_s01_sweep is not None:
+        return asyncio.run(compare_s01_stops(args.compare_s01_sweep, mode="sweep"))
     if args.paper_s01:
         if args.max_events is not None and args.max_events < 1:
             parser.error("--max-events must be positive")

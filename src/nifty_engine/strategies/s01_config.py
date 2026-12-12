@@ -11,6 +11,8 @@ from nifty_engine.strategies.s01 import S01SignalConfig
 from nifty_engine.strategies.s01_contract import S01ContractConfig
 from nifty_engine.strategies.s01_filter import S01FilterConfig
 from nifty_engine.strategies.s01_position import S01PositionConfig
+from nifty_engine.strategies.s01_sweep import S01SweepConfig
+from nifty_engine.strategies.s01_volume import S01VolumeConfig
 
 S01_CAPITAL_INR = 200_000.0
 NIFTY_SPOT_TOKEN = "NIDX:40000001"
@@ -52,3 +54,20 @@ def approved_filter_config() -> S01FilterConfig:
         long_min_pcr=1.0,
         oi_baseline_by=time(9, 20),
     )
+
+
+def approved_volume_config() -> S01VolumeConfig:
+    """User 2026-12-12: selected option's signal 5m candle volume must be at
+    least 1.5x the average of its previous 20 completed 5m candles."""
+    return S01VolumeConfig(multiplier=1.5, lookback=20)
+
+
+# User 2026-12-12: liquidity-sweep filter approved as a toggle, to be compared
+# on and off in replay before it is trusted.
+SWEEP_FILTER_ENABLED = True
+
+
+def approved_sweep_config() -> S01SweepConfig:
+    """Skip when the spot signal candle took out the previous session's or
+    today's high (longs) / low (shorts) and closed back inside it."""
+    return S01SweepConfig(check_previous_session=True, check_session=True)

@@ -108,3 +108,9 @@
 - Simulated trades are saved in `paper_trades`. A restart restores today's open trade, the cooldown and the daily count. An open trade from an earlier day is printed as UNRESOLVED and is not restored.
 - The approved stop is still a fixed 1.5x option ATR(14). The proposed volatility rule is in `strategies/s01_stop.py`: spot 15m ATR(14) is compared with its 125-candle median. A ratio below 0.8 gives 1.25x, 0.8 to 1.2 gives 1.5x and above 1.2 gives 2.0x, still within the Rs 4,000 cap. It is off unless adopted.
 - Compare on recorded sessions: `python main.py --compare-s01-stops 2026-12-12` or a range `2026-12-12:2026-12-19`. Only days with a `--paper-s01` run have data.
+
+## Volume confirmation and liquidity-sweep filter (2026-12-12)
+
+- Volume (`strategies.s01_volume`): selected option's signal 5m candle volume >= 1.5x the average of its previous 20 completed 5m candles. Volume comes from the INDstocks historical candles only (live LTP candles have none), fetched for the selected contract right after selection. Skip reasons: `VOLUME_LOW`, `VOLUME_UNKNOWN`, `VOLUME_HISTORY_SHORT`, `NO_VOLUME_IN_TIME`.
+- Liquidity sweep (`strategies.s01_sweep`): skip when the spot signal candle took out the previous session's or today's high (LONG) or low (SHORT) and closed back inside. Checked right after confirmation, before the chain. Skip reasons start with `SWEEP_`. Toggle: `S01_SWEEP_FILTER=on|off`. Compare: `python main.py --compare-s01-sweep DATE[:DATE]`.
+- Entry order: EMA cross -> MACD confirm on a later candle -> sweep filter -> ADX/15m EMA21/OI+PCR filter -> contract (delta) -> ATR -> volume -> quote -> position guards.

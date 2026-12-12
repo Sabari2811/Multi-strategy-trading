@@ -59,16 +59,26 @@ class MergedMarketDataProvider(MarketDataProvider):
     consumer applies backpressure to every source. If any source fails, the
     others are cancelled and the error propagates; nothing is dropped
     silently. Closing the merged stream closes every source stream.
+
+    ``auxiliary`` providers (for example an on-demand fetcher that never ends
+    by itself) are merged the same way, but the merged stream ends when every
+    main provider has ended.
     """
 
     _DONE = object()
 
-    def __init__(self, providers: Sequence[MarketDataProvider], queue_size: int = 1000) -> None:
+    def __init__(
+        self,
+        providers: Sequence[MarketDataProvider],
+        queue_size: int = 1000,
+        auxiliary: Sequence[MarketDataProvider] = (),
+    ) -> None:
         if not providers:
             raise ValueError("at least one provider is required")
         if queue_size < 1:
             raise ValueError("queue_size must be positive")
         self._providers = list(providers)
+        self._auxiliary = list(auxiliary)
         self._queue_size = queue_size
 
     async def stream(self) -> AsyncIterator[MarketEvent]:
@@ -94,8 +104,17 @@ class MergedMarketDataProvider(MarketDataProvider):
                 return
             await queue.put(self._DONE)
 
+        async def run_auxiliary(provider: MarketDataProvider) -> None:
+            try:
+                await pump(provider)
+            except asyncio.CancelledError:
+                raise
+            except BaseException as exc:  # noqa: BLE001 - handed to the consumer below
+                await queue.put(exc)
+
         tasks = [asyncio.create_task(run(provider)) for provider in self._providers]
         remaining = len(tasks)
+        tasks += [asyncio.create_task(run_auxiliary(provider)) for provider in self._auxiliary]
         try:
             while remaining:
                 item = await queue.get()
