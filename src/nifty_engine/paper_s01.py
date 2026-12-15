@@ -18,6 +18,7 @@ import asyncio
 import time
 from collections.abc import AsyncIterator, Callable, Sequence
 from datetime import UTC, date, datetime, timedelta
+from datetime import time as dt_time
 from typing import Any, Protocol
 
 from nifty_engine.backfill import (
@@ -54,6 +55,7 @@ from nifty_engine.strategies.s01_position import (
     trade_to_dict,
 )
 from nifty_engine.strategies.s01_strategy import AuditRecord, ExitSource, S01Strategy
+from nifty_engine.strategies.s01_summary import format_summary, session_summary
 from nifty_engine.strategies.s01_sweep import LiquiditySweepFilter
 from nifty_engine.strategies.s01_volume import OptionVolumeBook
 from nifty_engine.strategy import StrategyWorker
@@ -81,17 +83,39 @@ class StatusProvider(MarketDataProvider):
         printer: Callable[[str], None],
         every_seconds: float,
         clock: Callable[[], float] = time.monotonic,
+        summary_at: dt_time = dt_time(15, 15),
+        on_summary: Callable[[dict[str, Any]], None] | None = None,
     ) -> None:
         self._inner, self._strategy, self._printer = inner, strategy, printer
         self._every, self._clock = every_seconds, clock
+        self._summary_at, self._on_summary = summary_at, on_summary
+        self._summarized: set[date] = set()
+        self._last_day: date | None = None
         self.ticks = 0
         self.chains = 0
+
+    def summarize(self, day: date, *, partial: bool) -> None:
+        """Print (and hand on) the session summary once per IST day."""
+        if day in self._summarized:
+            return
+        self._summarized.add(day)
+        summary = session_summary(self._strategy, day)
+        summary["partial"] = partial
+        for line in format_summary(summary):
+            self._printer(line + (" | run stopped before 15:15 IST" if partial and
+                                  line.startswith("S01 SESSION SUMMARY") else ""))
+        if self._on_summary is not None:
+            self._on_summary(summary)
 
     async def stream(self) -> AsyncIterator[MarketEvent]:
         source = self._inner.stream()
         next_at = self._clock() + self._every
         try:
             async for event in source:
+                local = event.timestamp.astimezone(IST)
+                self._last_day = local.date()
+                if local.time() >= self._summary_at:
+                    self.summarize(local.date(), partial=False)
                 if event.payload.get("mode") == "ltp":
                     self.ticks += 1
                 elif event.payload.get("kind") == "option_chain":
@@ -101,6 +125,8 @@ class StatusProvider(MarketDataProvider):
                     self._printer(self.line())
                 yield event
         finally:
+            if self._last_day is not None:
+                self.summarize(self._last_day, partial=True)
             close = getattr(source, "aclose", None)
             if close is not None:
                 await close()
@@ -397,7 +423,12 @@ async def run_paper_s01(
         [chain_source, price_stream_factory([NIFTY_SPOT_TOKEN, *option_tokens])],  # type: ignore[list-item]
         auxiliary=auxiliary,
     )
-    provider = StatusProvider(merged, strategy, printer, status_every_seconds)
+    provider = StatusProvider(
+        merged, strategy, printer, status_every_seconds,
+        on_summary=lambda summary: store.record_strategy_audit(
+            strategy.strategy_id, datetime.now(UTC), "SESSION_SUMMARY", summary
+        ),
+    )
     engine = ParallelStrategyEngine([StrategyWorker(strategy)])
     await run_paper_runtime(provider, store, engine, max_events=max_events)
     return strategy

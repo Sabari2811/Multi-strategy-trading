@@ -1,6 +1,6 @@
 # Strategy 01 — VWAP + EMA + MACD
 
-**Status:** Specification captured; shared prerequisites (candle delivery, indicators) in progress.  
+**Status:** Built end to end in paper mode (`python main.py --paper-s01`). In live validation against the done bar below.  
 **Instrument universe:** NIFTY options only.  
 **Execution:** Paper simulator only.
 
@@ -12,9 +12,9 @@
 - Confirmed bearish sequence: EMA(9) crosses below EMA(21) first; MACD line then crosses below its signal line within the next 3 completed NIFTY spot 5-minute candles.
 - If MACD does not confirm within that three-candle window, expire the pending setup.
 - Evaluate only after the confirmation candle has closed. Paper entry uses the next eligible quote, never the signal candle close.
-- Stop: ATR(14) calculated on the option premium.
-- Target: 1:3 reward-to-risk measured from entry to initial stop.
-- Exit: initial stop or target only, unless a later approved change is recorded.
+- Stop: ATR(14) calculated on the option premium (1.5x, see user decisions).
+- Target: 1:2 or 1:3 reward-to-risk from the regime filter, measured from entry to initial stop.
+- Exit: initial stop, target, or the 15:10 IST forced exit.
 - Initial position limit: one open position for this strategy.
 
 ## User decisions (2026-12-10)
@@ -26,7 +26,7 @@
 - A MACD cross on the same candle as the EMA cross does not confirm. Only the first same-direction MACD cross within the window confirms; a MACD cross against the setup is ignored.
 - VWAP is not part of the v1 signal, because the NIFTY index has no traded volume.
 - Expiry: the nearest weekly expiry on or after the session date (on an expiry day, that day's expiry).
-- Contract: ITM only with Delta > 0.62. Among eligible strikes, the one whose |Delta| is closest to 0.62 (least deep ITM) is chosen; ties go to the strike nearer spot. This tie-breaking default was chosen by Claude and can be changed.
+- Contract: ITM only with Delta > 0.62. Among eligible strikes, the one whose |Delta| is closest to 0.62 (least deep ITM) is chosen; ties go to the strike nearer spot. This tie-breaking default was chosen by Claude and can be changed. The user restated the rule (ITM only, delta > 0.62) on 2026-12-16 without changing the pick, so closest to 0.62 stays.
 
 - Option-chain snapshot may be at most 30 seconds old after the confirmation candle closes.
 - Stop: 1.5 x ATR(14) of the option premium below entry, fixed for v1. The user wants the multiplier to adapt to market conditions later; a regime rule must be proposed, backtested and approved before it replaces the fixed value.
@@ -52,12 +52,10 @@
 
 ## Contract selection and unresolved decisions
 - Global intended contract filter for Strategies 01–04 is ITM with Delta > 0.65; S01 uses 0.62 per the user decision above.
-- VWAP is calculated on NIFTY spot, but its exact role as a filter/gate (e.g. required price relationship) is still unresolved; do not invent a VWAP entry condition.
-- The option-chain Greeks schema and timestamp meaning must be confirmed from a sanitized live sample.
-- Select ATR stop multiplier only through documented out-of-sample testing; no multiplier is approved yet. ATR(14) is computed on selected option premium 5-minute candles.
-- Chain fields follow the INDstocks option-chain documentation (`security_id`, `oi`, `top_bid_price`, `top_ask_price`, `greeks.delta`); confirm once against a sanitized live run.
-- VWAP data gap: the NIFTY index has no traded volume and LTP candles store volume as NULL, so spot session VWAP cannot be computed. The VWAP source (for example NIFTY futures volume) must be decided and verified from a real sample; until then the VWAP indicator reports not-ready.
-- Verify data fields and candle construction before coding.
+- VWAP's role is still unresolved. The user asked (2026-12-16) to test NIFTY futures volume as the VWAP source first; no VWAP entry condition exists until a rule is approved.
+- Chain fields were confirmed in live runs on 2026-12-11. Snapshots carry no provider timestamp; the receive time is used.
+- ATR stop: fixed 1.5x is approved for v1. The proposed market-based rule is compared on recorded sessions before it can replace it. ATR(14) is computed on selected option premium 5-minute candles.
+- VWAP data gap: the NIFTY index has no traded volume and LTP candles store volume as NULL, so spot session VWAP cannot be computed. `python main.py --check-futures-vwap` checks whether NIFTY futures 5m history has usable volume; until a source and a rule are approved, VWAP stays out of the signal.
 
 ## Implementation and validation plan
 1. Implement and independently test NIFTY spot VWAP/EMA/MACD and option-premium ATR calculations; VWAP's entry role remains disabled until specified.
@@ -79,18 +77,18 @@
 ## Decision log
 - 5-minute signal timeframe and VWAP/EMA/MACD periods recorded from prior strategy review.
 - Confirmation window fixed at 3 completed candles.
-- ATR multiplier and indicator input source remain intentionally unresolved; do not silently fill them.
+- ATR multiplier: fixed 1.5x approved for v1 (2026-12-10). VWAP source and role: still open.
 
 ## Paper position conventions (`nifty_engine.strategies.s01_position`)
 - Entry buys at the ask of the first quote after the confirmation candle closed, plus configured slippage. No ask means no entry.
 - Live exits use the executable (bid) price: a stop fills at the observed price, so a gap fills worse than the stop; a target fills at the target level, never better.
 - Replay: if one candle touches both stop and target, the stop wins; a gap below the stop fills at the candle open; the candle holding the entry can trigger the stop but not the target.
-- A trade counts toward the 3-per-day limit once its entry fills. Restart recovery of an open position is not implemented yet.
+- A trade counts toward the 3-per-day limit once its entry fills. Restarts restore today's trades (see below).
 
 ## Worker and replay (`strategies.s01_strategy`, `strategies.replay`)
 - `S01Strategy` runs inside the existing isolated `StrategyWorker`: spot 5m candles drive setups; option 5m candles feed ATR; an `option_chain` event selects the contract; a `quote` event fills the entry and, in quote mode, drives exits.
 - The chain snapshot and entry quote must both arrive within 30 seconds of the confirmation close, or the entry is skipped and logged.
-- Every setup, skip (with reason), contract choice, fill and exit is written to an in-memory audit list; persisting it to SQLite is still to do.
+- Every setup, skip (with reason), contract choice, fill and exit is written to the audit list and to the SQLite `strategy_audit` table.
 - `replay` delivers candles at their interval end and events at their timestamp, rejects out-of-order input, and uses the live worker path. Same input gives the same audit log.
 - Historical backtests are limited to the signal level until historical Greeks and quotes are available.
 
@@ -101,7 +99,7 @@
 - The NIFTY index scrip code for historical candles is not documented. The first live run (2026-12-11) showed `NSE_40000001` returns nothing. The runner now tries `NIDX_40000001`, `NIDX_26000`, `NSE_40000001`, `NSE_26000` one at a time and accepts a code only if its latest completed 15m close is within 1% of the option chain's `underlying_ltp`. If none match, spot backfill is skipped (spot warms from live candles) and each attempt is printed. `NIFTY_HISTORICAL_SCRIP` replaces the candidate list with one code, still price-checked.
 - A status line prints about once a minute: ticks, chain snapshots, whether setups and the filter are warm, warm option ATR count, position state.
 - Every S01 decision is saved to the SQLite `strategy_audit` table and printed. Simulated fills only.
-- Storage note: every chain snapshot is persisted as a raw market event; at a 2 s poll this is roughly 300 MB a day. A 5 s poll cuts it to about 120 MB.
+- Storage: raw ticks and chain snapshots are kept for 7 days (user decision 2026-12-11; `RAW_EVENT_RETENTION_DAYS`, `all` keeps everything). Candles, trades and the audit log are kept.
 - Slippage uses the existing paper default of 5 bps on top of the ask; no S01-specific value has been decided.
 
 ## Restart recovery and proposed market-based stop (2026-12-11)
@@ -114,3 +112,15 @@
 - Volume (`strategies.s01_volume`): selected option's signal 5m candle volume >= 1.5x the average of its previous 20 completed 5m candles. Volume comes from the INDstocks historical candles only (live LTP candles have none), fetched for the selected contract right after selection. Skip reasons: `VOLUME_LOW`, `VOLUME_UNKNOWN`, `VOLUME_HISTORY_SHORT`, `NO_VOLUME_IN_TIME`.
 - Liquidity sweep (`strategies.s01_sweep`): skip when the spot signal candle took out the previous session's or today's high (LONG) or low (SHORT) and closed back inside. Checked right after confirmation, before the chain. Skip reasons start with `SWEEP_`. Toggle: `S01_SWEEP_FILTER=on|off`. Compare: `python main.py --compare-s01-sweep DATE[:DATE]`.
 - Entry order: EMA cross -> MACD confirm on a later candle -> sweep filter -> ADX/15m EMA21/OI+PCR filter -> contract (delta) -> ATR -> volume -> quote -> position guards.
+
+## End-of-day summary (2026-12-16)
+- At the first event at or after 15:15 IST, and when the run stops (marked as partial if before 15:15), `--paper-s01` prints one `S01 SESSION SUMMARY` line: setups confirmed, entries, trades closed, wins, losses, win rate, net P&L, then exit reasons and skip reasons by count. It is also saved to `strategy_audit` as `SESSION_SUMMARY`.
+
+## Done bar (agreed 2026-12-16)
+S01 is complete and frozen when all of these hold. Then work moves to S02.
+1. Five full live paper sessions (started before 09:15 IST, running past 15:15 IST) with no crash or unhandled error, each with a `SESSION_SUMMARY`.
+2. Every confirmed setup ends in a fill or a logged skip reason; no silent drops.
+3. Volume timing verified: `NO_VOLUME_IN_TIME` is not the reason for most skips. If it is, the volume check is revisited with the user.
+4. `--compare-s01-stops` and `--compare-s01-sweep` run over those sessions, and the user has chosen the stop rule and kept or dropped the sweep filter.
+5. VWAP decided: an approved futures-VWAP rule, or VWAP formally dropped from S01.
+6. All open questions in this document are resolved or recorded as accepted limits.
