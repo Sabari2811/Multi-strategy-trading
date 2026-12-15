@@ -14,6 +14,7 @@ option ATR. A status line is printed about once a minute. Every S01 decision is 
 has no order placement path.
 """
 
+import asyncio
 import time
 from collections.abc import AsyncIterator, Callable, Sequence
 from datetime import UTC, date, datetime, timedelta
@@ -24,6 +25,7 @@ from nifty_engine.backfill import (
     BackfillTarget,
     HistoricalSource,
     backfill_candles,
+    parse_candles,
     resolve_spot_history_code,
 )
 from nifty_engine.engine import ParallelStrategyEngine
@@ -41,6 +43,8 @@ from nifty_engine.strategies.s01_config import (
     approved_filter_config,
     approved_position_config,
     approved_signal_config,
+    approved_sweep_config,
+    approved_volume_config,
 )
 from nifty_engine.strategies.s01_filter import S01EntryFilter
 from nifty_engine.strategies.s01_position import (
@@ -50,6 +54,8 @@ from nifty_engine.strategies.s01_position import (
     trade_to_dict,
 )
 from nifty_engine.strategies.s01_strategy import AuditRecord, ExitSource, S01Strategy
+from nifty_engine.strategies.s01_sweep import LiquiditySweepFilter
+from nifty_engine.strategies.s01_volume import OptionVolumeBook
 from nifty_engine.strategy import StrategyWorker
 
 
@@ -206,9 +212,12 @@ def build_s01(
     contracts_for_expiry: Callable[[date], list[dict[str, str]]],
     on_audit: Callable[[AuditRecord], None],
     slippage_bps: float,
+    *,
+    volume_rule: bool = True,
+    sweep_filter: bool = True,
 ) -> S01Strategy:
     signal_config = approved_signal_config()
-    return S01Strategy(
+    strategy = S01Strategy(
         signals=S01SignalEngine(signal_config),
         contract_config=approved_contract_config(),
         position=S01PaperPosition(approved_position_config(), PaperExecutionEngine(slippage_bps)),
@@ -217,6 +226,80 @@ def build_s01(
         entry_filter=S01EntryFilter(signal_config.spot_instrument, approved_filter_config()),
         on_audit=on_audit,
     )
+    if volume_rule:
+        strategy.volume_book = OptionVolumeBook(approved_volume_config())
+    if sweep_filter:
+        strategy.sweep_filter = LiquiditySweepFilter(
+            signal_config.spot_instrument, approved_sweep_config()
+        )
+    return strategy
+
+
+class OptionVolumeFetcher(MarketDataProvider):
+    """Fetch the selected option's historical 5m candles when S01 asks.
+
+    Live candles are built from LTP ticks and have no volume, so the volume
+    rule needs the provider's historical candles (field ``v``). One request
+    per confirmed setup; if the signal candle is not in the response yet, it
+    retries every ``retry_seconds`` until the entry deadline. Each response
+    becomes an ``option_volume`` event (completed candles only), so it is also
+    stored and can be replayed. A failed request becomes an event with
+    ``error``. Read-only.
+    """
+
+    def __init__(
+        self,
+        source: HistoricalSource,
+        lookback: timedelta = timedelta(days=7),
+        retry_seconds: float = 3.0,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        self._source, self._lookback, self._retry, self._now = (
+            source, lookback, retry_seconds, now,
+        )
+        self._requests: asyncio.Queue[tuple[str, datetime, datetime]] = asyncio.Queue()
+        self.requests = 0
+
+    def request(self, instrument: str, signal_start: datetime, deadline: datetime) -> None:
+        self._requests.put_nowait((instrument, signal_start, deadline))
+
+    async def stream(self) -> AsyncIterator[MarketEvent]:
+        while True:
+            instrument, signal_start, deadline = await self._requests.get()
+            attempt = 0
+            while True:
+                attempt += 1
+                event, found = await self._fetch(instrument, signal_start, attempt)
+                yield event
+                if found or self._now() + timedelta(seconds=self._retry) > deadline:
+                    break
+                await asyncio.sleep(self._retry)
+
+    async def _fetch(
+        self, instrument: str, signal_start: datetime, attempt: int
+    ) -> tuple[MarketEvent, bool]:
+        self.requests += 1
+        now = self._now()
+        code = f"NFO_{instrument.removeprefix('NFO:')}"
+        payload: dict[str, Any] = {"kind": "option_volume", "signal_start": signal_start.isoformat()}
+        found = False
+        try:
+            data = await self._source.get_historical_candles(
+                [code], "5minute",
+                int((now - self._lookback).timestamp() * 1000), int(now.timestamp() * 1000),
+            )
+            entry = data.get(code) if isinstance(data, dict) else None
+            candles, _ = parse_candles(
+                entry.get("candles") if isinstance(entry, dict) else None, instrument, "5m", now
+            )
+            payload["candles"] = [
+                {"start": c.timestamp.isoformat(), "volume": c.volume} for c in candles
+            ]
+            found = any(c.timestamp == signal_start for c in candles)
+        except (RuntimeError, ValueError) as exc:
+            payload["error"] = str(exc)
+        event_id = f"volume-{instrument}-{signal_start.isoformat()}-{attempt}"
+        return MarketEvent(event_id, now, instrument, payload), found
 
 
 async def run_paper_s01(
@@ -232,6 +315,7 @@ async def run_paper_s01(
     spot_history_code: str | None = None,
     status_every_seconds: float = 60.0,
     raw_retention_days: int | None = None,
+    sweep_filter: bool = True,
 ) -> S01Strategy:
     session_date = today or datetime.now(IST).date()
     apply_retention(store, raw_retention_days, datetime.now(UTC), printer)
@@ -284,7 +368,14 @@ async def run_paper_s01(
         for problem in (report.missing + report.failed_requests)[:5]:
             printer(f"BACKFILL problem: {problem}")
 
-    strategy = build_s01(contracts_for_expiry, on_audit, slippage_bps)
+    strategy = build_s01(
+        contracts_for_expiry, on_audit, slippage_bps, sweep_filter=sweep_filter
+    )
+    auxiliary: list[MarketDataProvider] = []
+    if historical is not None:
+        fetcher = OptionVolumeFetcher(historical)
+        strategy.request_volume = fetcher.request
+        auxiliary.append(fetcher)
     restore_position(strategy, store, session_date, option_tokens, printer)
     used = strategy.warm_up(warm_up_candles(store, option_tokens))
     printer(
@@ -296,9 +387,15 @@ async def run_paper_s01(
         f"WARM-UP | setups ready {readiness['setups']} | filter ready {readiness['filter']} | "
         f"warm option ATR {readiness['warm_option_atr']}"
     )
+    volume_note = "" if auxiliary else " (no historical source: entries will be skipped)"
+    printer(
+        f"FILTERS | option volume confirmation on{volume_note} | liquidity-sweep filter "
+        f"{'on' if sweep_filter else 'off'}"
+    )
 
     merged = MergedMarketDataProvider(
-        [chain_source, price_stream_factory([NIFTY_SPOT_TOKEN, *option_tokens])]  # type: ignore[list-item]
+        [chain_source, price_stream_factory([NIFTY_SPOT_TOKEN, *option_tokens])],  # type: ignore[list-item]
+        auxiliary=auxiliary,
     )
     provider = StatusProvider(merged, strategy, printer, status_every_seconds)
     engine = ParallelStrategyEngine([StrategyWorker(strategy)])
