@@ -124,3 +124,7 @@ S01 is complete and frozen when all of these hold. Then work moves to S02.
 4. `--compare-s01-stops` and `--compare-s01-sweep` run over those sessions, and the user has chosen the stop rule and kept or dropped the sweep filter.
 5. VWAP decided: an approved futures-VWAP rule, or VWAP formally dropped from S01.
 6. All open questions in this document are resolved or recorded as accepted limits.
+
+## NIFTY futures volume check for VWAP (2026-12-16)
+- `python main.py --check-futures-vwap` (read-only) finds the nearest NIFTY index future (FUTIDX) in the F&O master and pulls 7 days of completed 5m candles. For each session it prints the candle count, how many have volume, and the closing session VWAP. During market hours it also waits for the next 5m close and measures how many seconds INDstocks takes to publish that candle. The same lag applies to the option volume check.
+- Futures trade at a premium to spot, so a futures VWAP can only be compared with the futures price. Any VWAP rule needs the user's approval after this check.
