@@ -5,7 +5,41 @@ from datetime import date
 from typing import Any
 
 from nifty_engine.indicators import IST
+from nifty_engine.strategies.s01_position import PaperTrade
 from nifty_engine.strategies.s01_strategy import S01Strategy
+
+
+def vwap_split(strategy: S01Strategy, trades: list[PaperTrade], day: date) -> dict[str, Any]:
+    """Report only: setups and closed trades grouped by futures-VWAP agreement."""
+    by_signal = getattr(strategy, "vwap_by_signal", {})
+    by_trade = getattr(strategy, "signal_by_trade", {})
+    readings = [d for start, d in by_signal.items()
+                if start.astimezone(IST).date() == day]
+    split: dict[str, Any] = {
+        "setups_agree": sum(1 for d in readings if d["agrees"] is True),
+        "setups_disagree": sum(1 for d in readings if d["agrees"] is False),
+        "setups_no_reading": sum(1 for d in readings if d["agrees"] is None),
+    }
+    for key in ("agree", "disagree", "unknown"):
+        split[f"trades_{key}"] = 0
+        split[f"pnl_{key}_inr"] = 0.0
+    for trade in trades:
+        detail = by_signal.get(by_trade.get(trade.trade_id))
+        agrees = None if detail is None else detail["agrees"]
+        key = "unknown" if agrees is None else ("agree" if agrees else "disagree")
+        split[f"trades_{key}"] += 1
+        split[f"pnl_{key}_inr"] = round(split[f"pnl_{key}_inr"] + (trade.net_pnl_inr or 0.0), 2)
+    return split
+
+
+def format_vwap_split(split: dict[str, Any]) -> str:
+    return (
+        f"  futures VWAP (report only): setups agree {split['setups_agree']}, "
+        f"disagree {split['setups_disagree']}, no reading {split['setups_no_reading']} | "
+        f"trades agree {split['trades_agree']} (INR {split['pnl_agree_inr']:.2f}), "
+        f"disagree {split['trades_disagree']} (INR {split['pnl_disagree_inr']:.2f}), "
+        f"unknown {split['trades_unknown']} (INR {split['pnl_unknown_inr']:.2f})"
+    )
 
 
 def session_summary(strategy: S01Strategy, day: date) -> dict[str, Any]:
@@ -31,6 +65,7 @@ def session_summary(strategy: S01Strategy, day: date) -> dict[str, Any]:
         "exits": dict(Counter(t.exit_reason.value for t in trades if t.exit_reason)),
         "skips": dict(skips.most_common()),
         "open_position": open_trade.trade_id if open_trade is not None else None,
+        "futures_vwap": vwap_split(strategy, trades, day),
     }
 
 
@@ -48,6 +83,9 @@ def format_summary(summary: dict[str, Any]) -> list[str]:
         lines.append("  exits: " + ", ".join(f"{k} {v}" for k, v in summary["exits"].items()))
     if summary["skips"]:
         lines.append("  skipped entries: " + ", ".join(f"{k} {v}" for k, v in summary["skips"].items()))
+    vwap = summary.get("futures_vwap")
+    if vwap and (vwap["setups_agree"] or vwap["setups_disagree"] or vwap["setups_no_reading"]):
+        lines.append(format_vwap_split(vwap))
     if summary["open_position"]:
         lines.append(f"  still open: {summary['open_position']}")
     return lines

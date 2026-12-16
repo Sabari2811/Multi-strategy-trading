@@ -277,3 +277,4 @@ This log records user requirements, explicit decisions, implementation milestone
 - User asked to finish S01. Chose: test NIFTY futures volume as the VWAP source; keep ITM only with delta > 0.62 (pick among eligible strikes unchanged: closest to 0.62).
 - Added `--check-futures-vwap` (read-only futures volume, session VWAP and publish-lag check).
 - Added the end-of-day `S01 SESSION SUMMARY` (printed and saved as `SESSION_SUMMARY`), cleaned outdated lines in the S01 doc, and wrote the S01 done bar into the strategy doc.
+- PR #12 merged with user approval. User decided: VWAP source = NIFTY futures volume; strike pick = ITM with delta closest to 0.62 (confirmed); VWAP is report only (logged per setup, never a gate) until the comparisons justify a rule.
