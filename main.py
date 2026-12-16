@@ -332,6 +332,75 @@ def _sweep_filter_enabled() -> bool:
     return value == "on"
 
 
+async def check_futures_vwap(measure_lag: bool = True) -> int:
+    """Read-only: is NIFTY futures 5m volume usable for VWAP, and how fast is it published?"""
+    from datetime import UTC, datetime, timedelta
+
+    from nifty_engine.backfill import parse_candles
+    from nifty_engine.futures_vwap import (
+        format_reports,
+        nearest_nifty_future,
+        publish_lag_seconds,
+        session_reports,
+    )
+    from nifty_engine.indicators import IST
+
+    try:
+        provider = make_provider()
+        async with provider:
+            now = datetime.now(UTC)
+            future = nearest_nifty_future(await provider.get_instruments("fno"), now.astimezone(IST).date())
+            if future is None:
+                print("FUTURES VWAP CHECK: no NSE NIFTY FUTIDX contract found in the F&O master")
+                return 1
+            code = f"NFO_{future['SECURITY_ID'].strip()}"
+            symbol = f"{future.get('TRADING_SYMBOL', '').strip()} ({code})"
+            start_ms = int((now - timedelta(days=7)).timestamp() * 1000)
+            data = await provider.get_historical_candles(
+                [code], "5minute", start_ms, int(now.timestamp() * 1000)
+            )
+            entry = data.get(code) if isinstance(data, dict) else None
+            candles, skipped = parse_candles(
+                entry.get("candles") if isinstance(entry, dict) else None, code, "5m", now
+            )
+            for line in format_reports(symbol, session_reports(candles)):
+                print(line)
+            if skipped:
+                print(f"  {skipped} rows skipped (off-session, unfinished or malformed)")
+
+            local = now.astimezone(IST)
+            open_, close_ = local.replace(hour=9, minute=15, second=0, microsecond=0), \
+                local.replace(hour=15, minute=25, second=0, microsecond=0)
+            if not measure_lag or not open_ <= local < close_:
+                print("  Publish lag: not measured (run during market hours, 09:15-15:25 IST)")
+                return 0
+            minutes = (local - open_).total_seconds() // 60
+            boundary = open_ + timedelta(minutes=(minutes // 5 + 1) * 5)
+            print(f"  Measuring publish lag for the candle closing at {boundary:%H:%M} IST "
+                  "(polls every 2 s for up to 90 s)...")
+            await asyncio.sleep(max(0.0, (boundary - datetime.now(IST)).total_seconds()))
+            target = int((boundary - timedelta(minutes=5)).timestamp())
+            seen = None
+            deadline = boundary + timedelta(seconds=90)
+            while datetime.now(IST) < deadline:
+                window = int((boundary - timedelta(minutes=30)).timestamp() * 1000)
+                data = await provider.get_historical_candles(
+                    [code], "5minute", window, int(datetime.now(UTC).timestamp() * 1000)
+                )
+                rows = (data.get(code) or {}).get("candles") if isinstance(data, dict) else None
+                if any(isinstance(r, dict) and r.get("ts") == target for r in rows or []):
+                    seen = datetime.now(IST)
+                    break
+                await asyncio.sleep(2.0)
+            lag = publish_lag_seconds(boundary, seen)
+            print("  Publish lag: candle not published within 90 s" if lag is None
+                  else f"  Publish lag: {lag:.1f} s after the candle closed")
+        return 0
+    except (IndstocksError, ValueError) as exc:
+        print(f"FUTURES VWAP CHECK FAILED: {exc}")
+        return 1
+
+
 def _retention_days() -> int | None:
     """RAW_EVENT_RETENTION_DAYS: default 7 (user decision 2026-12-11); "all" keeps everything."""
     value = os.getenv("RAW_EVENT_RETENTION_DAYS", "7").strip().lower()
@@ -381,6 +450,11 @@ def main() -> int:
         help="replay recorded sessions with the S01 liquidity-sweep filter off and on",
     )
     parser.add_argument(
+        "--check-futures-vwap",
+        action="store_true",
+        help="read-only: check NIFTY futures 5m volume for VWAP and its publish lag",
+    )
+    parser.add_argument(
         "--max-events",
         type=int,
         default=None,
@@ -408,10 +482,12 @@ def main() -> int:
     selected_checks = sum(
         (args.check_data, args.check_fno, args.check_stream, args.check_fno_stream,
          args.paper_s01, args.compare_s01_stops is not None,
-         args.compare_s01_sweep is not None)
+         args.compare_s01_sweep is not None, args.check_futures_vwap)
     )
     if selected_checks > 1:
         parser.error("choose only one diagnostic check at a time")
+    if args.check_futures_vwap:
+        return asyncio.run(check_futures_vwap())
     if args.compare_s01_stops is not None:
         return asyncio.run(compare_s01_stops(args.compare_s01_stops))
     if args.compare_s01_sweep is not None:

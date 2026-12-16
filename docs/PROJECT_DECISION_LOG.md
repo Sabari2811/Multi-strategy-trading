@@ -271,3 +271,9 @@ This log records user requirements, explicit decisions, implementation milestone
 - Fail closed: missing or unknown volume, fewer than 20 earlier candles, or a zero average skips the entry. Intervals with no trades have no candle and are not counted as zero; earlier sessions count when today has fewer than 20.
 - User approved a liquidity-sweep filter (on by default, `S01_SWEEP_FILTER=off` turns it off): skip a LONG when the spot signal candle's high went above the previous session's high or today's high so far and it closed at or below that level; SHORT mirrors on the lows. A missing signal candle, no earlier candle today, or an incomplete previous session (fewer than 75 5m candles) skips the entry.
 - `python main.py --compare-s01-sweep DATE[:DATE]` replays recorded sessions with the sweep filter off and on. Days recorded before this change have no `option_volume` events, so they replay with the volume rule off and the output says so.
+
+
+### 2026-12-16 — S01 completion plan
+- User asked to finish S01. Chose: test NIFTY futures volume as the VWAP source; keep ITM only with delta > 0.62 (pick among eligible strikes unchanged: closest to 0.62).
+- Added `--check-futures-vwap` (read-only futures volume, session VWAP and publish-lag check).
+- Added the end-of-day `S01 SESSION SUMMARY` (printed and saved as `SESSION_SUMMARY`), cleaned outdated lines in the S01 doc, and wrote the S01 done bar into the strategy doc.

@@ -163,6 +163,9 @@ class Ticks:
 
 
 class StubStrategy:
+    audit = ()
+    position = type("P", (), {"closed_trades": [], "open_trade": None})()
+
     def readiness(self):
         return {"setups": False, "filter": False, "warm_option_atr": 3,
                 "position": "FLAT", "trades_closed": 0}
@@ -185,8 +188,10 @@ async def test_status_provider_counts_and_prints_on_schedule():
     got = [e.event_id async for e in provider.stream()]
     assert got == ["t1", "c1", "t2"]
     assert (provider.ticks, provider.chains) == (2, 1)
-    assert len(lines) == 1
+    assert len(lines) == 2  # one status line, then the partial session summary at stop
     assert "ticks 1 | chain snapshots 1" in lines[0]
+    assert lines[1].startswith("S01 SESSION SUMMARY 2026-12-10")
+    assert lines[1].endswith("run stopped before 15:15 IST")
     assert "warm option ATR 3" in lines[0]
 
 

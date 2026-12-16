@@ -130,3 +130,50 @@ def test_retention_prunes_only_old_raw_events(tmp_path):
     with pytest.raises(ValueError):
         apply_retention(store, 0, now, lines.append)
     store.close()
+
+
+def test_session_summary_counts_trades_skips_and_prints_once_after_1515(tmp_path):
+    import asyncio
+    from datetime import UTC, datetime
+
+    from nifty_engine.models import MarketEvent
+    from nifty_engine.paper_s01 import StatusProvider, build_s01
+    from nifty_engine.strategies.s01_strategy import AuditRecord
+    from nifty_engine.strategies.s01_summary import format_summary, session_summary
+
+    strategy = build_s01(lambda _d: [], lambda _r: None, 0.0)
+    pos = strategy.position
+    win = enter(pos)
+    pos.on_exit_price(CLOSED + timedelta(minutes=5), win.target + 1)
+    later = CLOSED + timedelta(minutes=30)
+    enter(pos, closed=later, q=quote(base=later))
+    pos.on_exit_price(later + timedelta(minutes=5), 150.0)
+    strategy.audit.extend([
+        AuditRecord(CLOSED, "CONFIRMED", {}),
+        AuditRecord(CLOSED, "ENTRY_FILLED", {}),
+        AuditRecord(later, "ENTRY_SKIPPED", {"reason": "FILTER_ADX_LOW"}),
+        AuditRecord(later, "ENTRY_SKIPPED", {"reason": "FILTER_ADX_LOW"}),
+    ])
+    summary = session_summary(strategy, TODAY)
+    assert (summary["trades_closed"], summary["wins"], summary["losses"]) == (2, 1, 1)
+    assert summary["win_rate_pct"] == 50.0 and summary["skips"] == {"FILTER_ADX_LOW": 2}
+    assert summary["exits"] == {"TARGET": 1, "STOP": 1}
+    text = format_summary(summary)
+    assert "win rate 50%" in text[0] and "FILTER_ADX_LOW 2" in text[2]
+    assert session_summary(strategy, TODAY + timedelta(days=1))["win_rate_pct"] is None
+
+    class Source:
+        async def stream(self):
+            for minute in (0, 1, 2):  # 15:15, 15:16, 15:17 IST
+                yield MarketEvent(str(minute), datetime(2026, 12, 3, 9, 45 + minute, tzinfo=UTC),
+                                  "NFO:1", {"mode": "ltp"})
+
+    lines, saved = [], []
+    provider = StatusProvider(Source(), strategy, lines.append, 1e9, on_summary=saved.append)
+
+    async def drain():
+        return [e async for e in provider.stream()]
+
+    asyncio.run(drain())
+    assert sum(line.startswith("S01 SESSION SUMMARY 2026-12-03") for line in lines) == 1
+    assert len(saved) == 1 and saved[0]["partial"] is False
