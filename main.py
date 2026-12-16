@@ -455,6 +455,17 @@ def main() -> int:
         help="read-only: check NIFTY futures 5m volume for VWAP and its publish lag",
     )
     parser.add_argument(
+        "--dashboard",
+        action="store_true",
+        help="serve a read-only local S01 dashboard from the paper run's database",
+    )
+    parser.add_argument(
+        "--dashboard-port",
+        type=int,
+        default=8050,
+        help="port for --dashboard on 127.0.0.1 (default: 8050)",
+    )
+    parser.add_argument(
         "--max-events",
         type=int,
         default=None,
@@ -482,10 +493,22 @@ def main() -> int:
     selected_checks = sum(
         (args.check_data, args.check_fno, args.check_stream, args.check_fno_stream,
          args.paper_s01, args.compare_s01_stops is not None,
-         args.compare_s01_sweep is not None, args.check_futures_vwap)
+         args.compare_s01_sweep is not None, args.check_futures_vwap, args.dashboard)
     )
     if selected_checks > 1:
         parser.error("choose only one diagnostic check at a time")
+    if args.dashboard:
+        from nifty_engine.dashboard import serve_dashboard
+
+        try:
+            serve_dashboard(os.getenv("DATABASE_PATH", "data/trading.sqlite3"),
+                            port=args.dashboard_port)
+        except FileNotFoundError as exc:
+            print(f"DASHBOARD: {exc}")
+            return 1
+        except KeyboardInterrupt:
+            print("Dashboard stopped.")
+        return 0
     if args.check_futures_vwap:
         return asyncio.run(check_futures_vwap())
     if args.compare_s01_stops is not None:

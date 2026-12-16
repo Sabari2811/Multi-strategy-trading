@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>S01 paper dashboard</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --page: #f6f6f4; --surface-1: #ffffff; --border: #e3e3df;
+  --text-primary: #191919; --text-secondary: #666666; --grid: #ececec;
+  --series-1: #257de0; --up: #008a17; --down: #ec4647; --warn: #b36b00;
+  --tag-bg: #f0f0ec;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --page: #111111; --surface-1: #191919; --border: #2c2c2c;
+    --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #262626;
+    --series-1: #338ced; --up: #0aac23; --down: #eb6263; --warn: #e0a030;
+    --tag-bg: #242424;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.viz-root { background: var(--page); color: var(--text-primary); min-height: 100vh;
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; padding: 20px 24px 40px; }
+header { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; margin-bottom: 16px; }
+h1 { font-size: 20px; margin: 0; font-weight: 650; }
+.muted { color: var(--text-secondary); }
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
+  background: var(--tag-bg); font-size: 12px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; }
+select { font: inherit; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--surface-1); color: var(--text-primary); }
+.grid { display: grid; gap: 14px; }
+.kpis { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin-bottom: 14px; }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+.kpi .label { font-size: 12px; color: var(--text-secondary); }
+.kpi .value { font-size: 24px; font-weight: 650; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.kpi .sub { font-size: 12px; color: var(--text-secondary); }
+.two { grid-template-columns: 2fr 1fr; margin-bottom: 14px; }
+@media (max-width: 900px) { .two { grid-template-columns: 1fr; } }
+h2 { font-size: 14px; margin: 0 0 10px; font-weight: 650; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--grid); font-size: 13px; white-space: nowrap; }
+th { color: var(--text-secondary); font-weight: 500; font-size: 12px; }
+td.num, th.num { text-align: right; }
+.up { color: var(--up); } .down { color: var(--down); }
+.bar-row { display: grid; grid-template-columns: 1fr 40px; gap: 4px 10px; align-items: center; margin-bottom: 8px; }
+.bar-label { font-size: 12px; grid-column: 1 / 3; color: var(--text-secondary); }
+.bar-track { height: 8px; background: var(--grid); border-radius: 4px; overflow: hidden; }
+.bar-fill { height: 100%; background: var(--series-1); border-radius: 4px; }
+.bar-val { text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; }
+.log { max-height: 340px; overflow: auto; font: 12px/1.5 ui-monospace, Consolas, monospace; }
+.log div { padding: 2px 0; border-bottom: 1px solid var(--grid); white-space: pre-wrap; word-break: break-word; }
+.kind { font-weight: 600; }
+.empty { color: var(--text-secondary); padding: 12px 0; }
+#chart { width: 100%; height: 320px; display: block; }
+.tip { position: fixed; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: 6px; padding: 6px 8px; font-size: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.15); display: none;
+  font-variant-numeric: tabular-nums; z-index: 5; }
+.banner { background: var(--tag-bg); border-radius: 8px; padding: 8px 12px; margin-bottom: 14px; font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="viz-root">
+  <header>
+    <h1>S01 VWAP + EMA + MACD · paper trades</h1>
+    <span class="pill"><span class="dot" id="feed-dot"></span><span id="feed-text">feed</span></span>
+    <span class="pill">PAPER ONLY · simulated fills</span>
+    <label class="muted">Session <select id="day"></select></label>
+    <span class="muted" id="updated"></span>
+  </header>
+  <div class="banner" id="banner" style="display:none"></div>
+
+  <section class="grid kpis" id="kpis"></section>
+
+  <section class="grid two">
+    <div class="card">
+      <h2>NIFTY spot, 5-minute candles <span class="muted" style="font-weight:400">· ▲ entry ▼ exit</span></h2>
+      <svg id="chart" role="img" aria-label="NIFTY 5 minute candles with S01 entries and exits"></svg>
+    </div>
+    <div class="card">
+      <h2>Open position</h2>
+      <div id="open"></div>
+      <h2 style="margin-top:18px">Why entries were skipped</h2>
+      <div id="skips"></div>
+    </div>
+  </section>
+
+  <section class="card" style="margin-bottom:14px">
+    <h2>Trades</h2>
+    <div style="overflow:auto"><table id="trades"></table></div>
+  </section>
+
+  <section class="card">
+    <h2>Strategy log <span class="muted" style="font-weight:400">(latest first)</span></h2>
+    <div class="log" id="log"></div>
+  </section>
+</div>
+<div class="tip" id="tip"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+const inr = (v) => v == null ? "–" : (v < 0 ? "−₹" : "₹") + Math.abs(v).toLocaleString("en-IN", {maximumFractionDigits: 2});
+const signed = (v) => v == null ? "–" : (v > 0 ? "+" : "") + inr(v);
+const cls = (v) => v == null || v === 0 ? "" : (v > 0 ? "up" : "down");
+const ist = (iso) => iso ? new Date(iso).toLocaleTimeString("en-IN", {timeZone: "Asia/Kolkata", hour12: false}) : "–";
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+let selected = null;
+
+function kpi(label, value, sub, klass) {
+  return `<div class="card kpi"><div class="label">${label}</div><div class="value ${klass || ""}">${value}</div><div class="sub">${sub || "&nbsp;"}</div></div>`;
+}
+
+function renderKpis(s) {
+  const k = s.kpis, o = s.open_trade;
+  $("kpis").innerHTML =
+    kpi("Net P&L (closed)", signed(k.net_pnl_inr), "after ₹20/order fees", cls(k.net_pnl_inr)) +
+    kpi("Open P&L", o ? signed(o.unrealized_pnl_inr) : "–", o ? "marked at last tick, before fees" : "no open position", o ? cls(o.unrealized_pnl_inr) : "") +
+    kpi("Trades closed", `${k.trades_closed} <span class="muted" style="font-size:14px">/ 3 max</span>`, `${k.wins} won · ${k.losses} lost`) +
+    kpi("Win rate", k.win_rate_pct == null ? "–" : k.win_rate_pct + "%", k.trades_closed ? "of closed trades" : "no closed trades yet") +
+    kpi("Setups confirmed", k.setups_confirmed, `${k.entries} entered · ${k.skips_total} skipped`);
+}
+
+function renderOpen(s) {
+  const o = s.open_trade;
+  if (!o) { $("open").innerHTML = `<div class="empty">Flat. No open paper position.</div>`; return; }
+  const mark = o.mark ? `${o.mark.ltp} at ${ist(o.mark.time)}` : "no tick stored yet";
+  $("open").innerHTML = `<table>
+    <tr><th>Contract</th><td>${esc(o.instrument)} (${esc(o.direction)})</td></tr>
+    <tr><th>Qty</th><td>${o.quantity}</td></tr>
+    <tr><th>Entry</th><td>${o.entry_price} at ${ist(o.entry_time)}</td></tr>
+    <tr><th>Stop / target</th><td>${o.stop} / ${o.target}</td></tr>
+    <tr><th>Last price</th><td>${mark}</td></tr>
+    <tr><th>Open P&L</th><td class="${cls(o.unrealized_pnl_inr)}">${signed(o.unrealized_pnl_inr)}</td></tr></table>`;
+}
+
+function renderSkips(s) {
+  const entries = Object.entries(s.skips);
+  if (!entries.length) { $("skips").innerHTML = `<div class="empty">No skipped entries.</div>`; return; }
+  const max = Math.max(...entries.map(([, n]) => n));
+  $("skips").innerHTML = entries.map(([r, n]) =>
+    `<div class="bar-row"><div class="bar-label">${esc(r)}</div><div class="bar-track"><div class="bar-fill" style="width:${100 * n / max}%"></div></div><div class="bar-val">${n}</div></div>`).join("");
+}
+
+function renderTrades(s) {
+  if (!s.trades.length) { $("trades").innerHTML = `<tr><td class="empty">No paper trades this session.</td></tr>`; return; }
+  $("trades").innerHTML = `<tr><th>Entry</th><th>Contract</th><th>Side</th><th class="num">Qty</th><th class="num">Entry ₹</th><th class="num">Stop</th><th class="num">Target</th><th>Exit</th><th class="num">Exit ₹</th><th>Reason</th><th class="num">Net P&L</th></tr>` +
+    s.trades.map((t) => `<tr><td>${ist(t.entry_time)}</td><td>${esc(t.instrument)}</td><td>${esc(t.direction)}</td><td class="num">${t.quantity}</td><td class="num">${t.entry_price}</td><td class="num">${t.stop}</td><td class="num">${t.target}</td><td>${t.exit_time ? ist(t.exit_time) : "open"}</td><td class="num">${t.exit_price ?? "–"}</td><td>${esc(t.exit_reason ?? "–")}</td><td class="num ${cls(t.net_pnl_inr)}">${signed(t.net_pnl_inr)}</td></tr>`).join("");
+}
+
+function renderLog(s) {
+  if (!s.events.length) { $("log").innerHTML = `<div class="empty">No strategy events stored for this session.</div>`; return; }
+  $("log").innerHTML = s.events.slice().reverse().map((e) =>
+    `<div><span class="muted">${ist(e.time)}</span> <span class="kind">${esc(e.kind)}</span> ${esc(JSON.stringify(e.detail))}</div>`).join("");
+}
+
+function renderChart(s) {
+  const svg = $("chart"), c = s.candles;
+  const W = svg.clientWidth || 800, H = 320, L = 8, R = 62, T = 10, B = 26;
+  if (!c.length) { svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="var(--text-secondary)">No stored 5-minute spot candles for this session</text>`; return; }
+  const marks = [];
+  for (const t of s.trades) {
+    marks.push({t: t.entry_time, kind: "entry", label: `Entry ${t.direction} ${t.instrument} @ ${t.entry_price}`});
+    if (t.exit_time) marks.push({t: t.exit_time, kind: "exit", label: `Exit ${t.exit_reason} @ ${t.exit_price} · ${signed(t.net_pnl_inr)}`, pnl: t.net_pnl_inr});
+  }
+  let lo = Math.min(...c.map((d) => d.l)), hi = Math.max(...c.map((d) => d.h));
+  const pad = (hi - lo) * 0.08 || 5; lo -= pad; hi += pad;
+  const n = c.length, step = (W - L - R) / n, bw = Math.max(1.5, Math.min(10, step - 2));
+  const x = (i) => L + step * (i + 0.5), y = (v) => T + (H - T - B) * (hi - v) / (hi - lo);
+  const t0 = new Date(c[0].t).getTime();
+  const idx = (iso) => Math.max(0, Math.min(n - 1, Math.floor((new Date(iso).getTime() - t0) / 300000)));
+  let g = "";
+  for (let k = 0; k <= 4; k++) {
+    const v = lo + (hi - lo) * k / 4;
+    g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${W - R + 6}" y="${y(v) + 4}" font-size="11" fill="var(--text-secondary)">${v.toFixed(0)}</text>`;
+  }
+  const every = Math.max(1, Math.round(n / 7));
+  c.forEach((d, i) => { if (i % every === 0) g += `<text x="${x(i)}" y="${H - 8}" font-size="11" text-anchor="middle" fill="var(--text-secondary)">${ist(d.t).slice(0, 5)}</text>`; });
+  c.forEach((d, i) => {
+    const col = d.c >= d.o ? "var(--up)" : "var(--down)";
+    const top = y(Math.max(d.o, d.c)), h = Math.max(1, Math.abs(y(d.o) - y(d.c)));
+    g += `<line x1="${x(i)}" x2="${x(i)}" y1="${y(d.h)}" y2="${y(d.l)}" stroke="${col}" stroke-width="1"/><rect x="${x(i) - bw / 2}" y="${top}" width="${bw}" height="${h}" fill="${col}" rx="1"/>`;
+    g += `<rect class="hit" data-i="${i}" x="${x(i) - step / 2}" y="${T}" width="${step}" height="${H - T - B}" fill="transparent"/>`;
+  });
+  for (const m of marks) {
+    const i = idx(m.t), d = c[i];
+    if (m.kind === "entry") g += `<path d="M${x(i)} ${y(d.l) + 6} l-8 13 h16 z" fill="var(--series-1)" stroke="var(--surface-1)" stroke-width="2"><title>${esc(m.label)}</title></path>`;
+    else g += `<path d="M${x(i)} ${y(d.h) - 6} l-8 -13 h16 z" fill="${m.pnl >= 0 ? "var(--up)" : "var(--down)"}" stroke="var(--surface-1)" stroke-width="2"><title>${esc(m.label)}</title></path>`;
+  }
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.innerHTML = g;
+  const tip = $("tip");
+  svg.querySelectorAll(".hit").forEach((r) => {
+    r.addEventListener("mousemove", (ev) => {
+      const d = c[+r.dataset.i];
+      tip.innerHTML = `<b>${ist(d.t).slice(0, 5)}</b> O ${d.o} H ${d.h} L ${d.l} C ${d.c}`;
+      tip.style.display = "block"; tip.style.left = ev.clientX + 12 + "px"; tip.style.top = ev.clientY + 12 + "px";
+    });
+    r.addEventListener("mouseleave", () => { tip.style.display = "none"; });
+  });
+}
+
+function renderFeed(s) {
+  const today = new Date().toLocaleDateString("en-CA", {timeZone: "Asia/Kolkata"});
+  const live = !s.feed_stale;
+  $("feed-dot").style.background = live ? "var(--up)" : "var(--warn)";
+  $("feed-text").textContent = s.spot
+    ? (live ? `live · NIFTY ${s.spot.ltp} · ${s.feed_age_seconds}s old` : `no fresh tick · last NIFTY ${s.spot.ltp} at ${ist(s.spot.time)}`)
+    : "no spot tick stored";
+  $("updated").textContent = `refreshed ${new Date().toLocaleTimeString("en-IN", {timeZone: "Asia/Kolkata", hour12: false})} IST`;
+  const b = $("banner");
+  if (s.session_summary) {
+    const m = s.session_summary;
+    b.style.display = "block";
+    b.textContent = `Session summary recorded: ${m.setups_confirmed} setups, ${m.entries} entries, ${m.trades_closed} closed, net ₹${m.net_pnl_inr}${m.partial ? " (run stopped before 15:15 IST)" : ""}.`;
+  } else if (s.date !== today) {
+    b.style.display = "block"; b.textContent = "Past session. No end-of-day summary was recorded for it.";
+  } else { b.style.display = "none"; }
+}
+
+async function load() {
+  const q = selected ? `?date=${selected}` : "";
+  const res = await fetch("/api/state" + q, {cache: "no-store"});
+  const s = await res.json();
+  if (s.error) { $("banner").style.display = "block"; $("banner").textContent = "Dashboard error: " + s.error; return; }
+  const days = Array.from(new Set([s.date, ...s.days])).sort().reverse();
+  $("day").innerHTML = days.map((d) => `<option ${d === s.date ? "selected" : ""}>${d}</option>`).join("");
+  renderFeed(s); renderKpis(s); renderOpen(s); renderSkips(s); renderTrades(s); renderLog(s); renderChart(s);
+}
+$("day").addEventListener("change", (e) => { selected = e.target.value; load(); });
+window.addEventListener("resize", load);
+load(); setInterval(load, 5000);
+</script>
+</body>
+</html>
