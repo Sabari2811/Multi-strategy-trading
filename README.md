@@ -64,6 +64,13 @@ python main.py
 
 The default command remains safely idle. It does not start strategies or simulate a trade.
 
+## S01 dashboard (read-only)
+While `python main.py --paper-s01` runs, open a second terminal and run:
+```powershell
+python main.py --dashboard
+```
+Then open http://127.0.0.1:8050/ . It reads `data/trading.sqlite3` read-only and refreshes every 5 seconds: net and open P&L, trades, skip reasons, the strategy log and NIFTY 5-minute candles with entry/exit markers. It never calls INDstocks and has no order path. Use `--dashboard-port` to change the port and the session picker to view past days.
+
 ## Tests
 ```powershell
 ruff check .
