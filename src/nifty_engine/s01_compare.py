@@ -21,6 +21,7 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
+from typing import Any
 
 from nifty_engine.candles import CandleBuilder, CandleBuildError
 from nifty_engine.indicators import IST
@@ -29,6 +30,7 @@ from nifty_engine.storage import SQLiteAuditStore
 from nifty_engine.strategies.s01_config import NIFTY_SPOT_TOKEN
 from nifty_engine.strategies.s01_position import PaperTrade
 from nifty_engine.strategies.s01_stop import VolatilityStopRule
+from nifty_engine.strategies.s01_summary import format_vwap_split, vwap_split
 
 RULES = ("fixed 1.5x", "volatility (proposed)")
 SWEEP_RULES = ("sweep filter off", "sweep filter on")
@@ -42,6 +44,7 @@ class SessionResult:
     events: int
     rejected_ticks: int
     volume_rule: bool = True
+    futures_vwap: dict[str, Any] | None = None
 
     @property
     def net_pnl_inr(self) -> float:
@@ -101,8 +104,9 @@ def replay_session(
         strategy.on_market_event(event)
         events += 1
     rule = label or (RULES[1] if use_volatility_stop else RULES[0])
+    trades = list(strategy.position.closed_trades)
     return SessionResult(
-        rule, list(strategy.position.closed_trades), skips, events, rejected, has_volume
+        rule, trades, skips, events, rejected, has_volume, vwap_split(strategy, trades, day)
     )
 
 
@@ -127,6 +131,9 @@ def format_results(
         if r.skips:
             top = ", ".join(f"{k} {v}" for k, v in r.skips.most_common(5))
             lines.append(f"    skipped entries: {top}")
+        v = r.futures_vwap
+        if v and (v["setups_agree"] or v["setups_disagree"] or v["setups_no_reading"]):
+            lines.append("  " + format_vwap_split(v))
     if results and results[0].events == 0:
         lines.append("  No stored ticks or chain snapshots for this day: run --paper-s01 that day first.")
     return lines

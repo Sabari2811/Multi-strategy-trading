@@ -45,6 +45,7 @@ from typing import Any
 
 from nifty_engine.candles import TIMEFRAMES
 from nifty_engine.execution import SimulatedQuote
+from nifty_engine.futures_vwap import FuturesVWAPReading, futures_vwap_at
 from nifty_engine.models import Candle, MarketEvent, StrategySignal
 from nifty_engine.strategies.s01 import Direction, S01EventKind, S01SignalEngine
 from nifty_engine.strategies.s01_atr import ATRUnavailable, OptionATRBook, option_instrument
@@ -116,6 +117,13 @@ class S01Strategy(Strategy):
     # (instrument, signal candle start, deadline).
     request_volume: Callable[[str, datetime, datetime], None] | None = None
     sweep_filter: LiquiditySweepFilter | None = None
+    # User decision 2026-12-16: NIFTY futures VWAP is REPORT ONLY. The runtime
+    # fetches it per confirmed setup (signal start, deadline); it never blocks.
+    request_futures_vwap: Callable[[datetime, datetime], None] | None = None
+    futures_vwap_deadline: timedelta = timedelta(seconds=90)
+    vwap_by_signal: dict[datetime, dict[str, Any]] = field(default_factory=dict)
+    signal_by_trade: dict[str, datetime] = field(default_factory=dict)
+    _setup_direction: dict[datetime, Direction] = field(default_factory=dict)
     _pending: _PendingEntry | None = None
     _last_candle: dict[tuple[str, str], datetime] = field(default_factory=dict)
 
@@ -188,6 +196,11 @@ class S01Strategy(Strategy):
             for event in events:
                 self._log(arrived, event.kind.value, direction=event.direction.value)
                 if event.kind is S01EventKind.CONFIRMED:
+                    self._setup_direction[candle.timestamp] = event.direction
+                    if self.request_futures_vwap is not None:
+                        self.request_futures_vwap(
+                            candle.timestamp, arrived + self.futures_vwap_deadline
+                        )
                     self._on_confirmed(event.direction, candle.timestamp, arrived)
             return None
         if candle.instrument.startswith("NFO:"):
@@ -208,7 +221,31 @@ class S01Strategy(Strategy):
             self._on_quote(event)
         elif kind == "option_volume":
             self._on_volume(event)
+        elif kind == "futures_vwap":
+            self._on_futures_vwap(event)
         return None
+
+    def _on_futures_vwap(self, event: MarketEvent) -> None:
+        """Report only: log where the future closed against its session VWAP."""
+        try:
+            signal_start = datetime.fromisoformat(str(event.payload.get("signal_start")))
+        except ValueError:
+            return
+        direction = self._setup_direction.get(signal_start)
+        if direction is None or signal_start in self.vwap_by_signal:
+            return
+        error = event.payload.get("error")
+        reading = (FuturesVWAPReading(None, None, "REQUEST_FAILED") if error
+                   else futures_vwap_at(event.payload.get("candles"), signal_start))
+        side = reading.side()
+        agrees = None if side is None else (
+            side == "ABOVE" if direction is Direction.LONG else side == "BELOW"
+        )
+        detail = {"signal_start": signal_start.isoformat(), "direction": direction.value,
+                  "reason": reading.reason, "vwap": reading.vwap,
+                  "futures_close": reading.close, "side": side, "agrees": agrees}
+        self.vwap_by_signal[signal_start] = detail
+        self._log(event.timestamp, "FUTURES_VWAP", **detail)
 
     # ---------------------------------------------------------------- flow
 
@@ -400,6 +437,7 @@ class S01Strategy(Strategy):
             else:
                 if self.on_trade is not None:
                     self.on_trade(result)
+                self.signal_by_trade[result.trade_id] = pending.confirmation_start
                 self._log(
                     when, "ENTRY_FILLED", trade_id=result.trade_id,
                     instrument=result.instrument, quantity=result.quantity,

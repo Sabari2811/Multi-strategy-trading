@@ -96,3 +96,56 @@ def format_reports(symbol: str, reports: list[SessionVolumeReport]) -> list[str]
 
 def publish_lag_seconds(candle_end: datetime, first_seen: datetime | None) -> float | None:
     return None if first_seen is None else (first_seen - candle_end).total_seconds()
+
+
+# ------------------------------------------------------------ report-only S01 use
+# User decision 2026-12-16: NIFTY futures volume is the VWAP source, and VWAP is
+# REPORT ONLY. It is logged for every confirmed setup and never blocks a trade.
+
+
+@dataclass(frozen=True, slots=True)
+class FuturesVWAPReading:
+    vwap: float | None
+    close: float | None
+    reason: str  # "OK" or why no reading exists
+
+    def side(self) -> str | None:
+        if self.vwap is None or self.close is None:
+            return None
+        if self.close > self.vwap:
+            return "ABOVE"
+        return "BELOW" if self.close < self.vwap else "AT"
+
+
+def futures_vwap_at(rows: object, signal_start: datetime) -> FuturesVWAPReading:
+    """Session VWAP of the future up to and including the signal candle.
+
+    ``rows`` are ``{"start", "high", "low", "close", "volume"}`` dicts. Fails
+    closed (no reading) when the signal candle is absent or any candle of the
+    session so far has unknown volume.
+    """
+    if not isinstance(rows, list):
+        return FuturesVWAPReading(None, None, "NO_DATA")
+    session = signal_start.astimezone(IST).date()
+    candles = []
+    for row in rows:
+        try:
+            start = datetime.fromisoformat(row["start"])
+            if start.astimezone(IST).date() != session or start > signal_start:
+                continue
+            candles.append((start, float(row["high"]), float(row["low"]),
+                            float(row["close"]), row.get("volume")))
+        except (KeyError, TypeError, ValueError):
+            return FuturesVWAPReading(None, None, "MALFORMED")
+    candles.sort()
+    if not candles or candles[-1][0] != signal_start:
+        return FuturesVWAPReading(None, None, "SIGNAL_CANDLE_MISSING")
+    total_pv = total_v = 0.0
+    for _, high, low, close, volume in candles:
+        if isinstance(volume, bool) or not isinstance(volume, (int, float)) or volume < 0:
+            return FuturesVWAPReading(None, candles[-1][3], "VOLUME_UNKNOWN")
+        total_pv += (high + low + close) / 3 * volume
+        total_v += volume
+    if total_v <= 0:
+        return FuturesVWAPReading(None, candles[-1][3], "ZERO_VOLUME")
+    return FuturesVWAPReading(total_pv / total_v, candles[-1][3], "OK")

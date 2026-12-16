@@ -31,6 +31,7 @@ from nifty_engine.backfill import (
 )
 from nifty_engine.engine import ParallelStrategyEngine
 from nifty_engine.execution import PaperExecutionEngine
+from nifty_engine.futures_vwap import nearest_nifty_future
 from nifty_engine.indicators import IST
 from nifty_engine.indstocks import filter_nifty_option_contracts, nearest_listed_expiry
 from nifty_engine.market_data import MarketDataProvider, MergedMarketDataProvider
@@ -328,6 +329,67 @@ class OptionVolumeFetcher(MarketDataProvider):
         return MarketEvent(event_id, now, instrument, payload), found
 
 
+class FuturesVWAPFetcher(MarketDataProvider):
+    """Report-only: fetch the NIFTY future's 5m history when S01 confirms a setup.
+
+    Retries every ``retry_seconds`` until the signal candle appears or the
+    deadline passes, then yields one ``futures_vwap`` event (stored, so it can
+    be replayed). It never affects entries. Read-only.
+    """
+
+    def __init__(
+        self,
+        source: HistoricalSource,
+        scrip_code: str,
+        retry_seconds: float = 3.0,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        self._source, self._code, self._retry, self._now = source, scrip_code, retry_seconds, now
+        self._requests: asyncio.Queue[tuple[datetime, datetime]] = asyncio.Queue()
+
+    def request(self, signal_start: datetime, deadline: datetime) -> None:
+        self._requests.put_nowait((signal_start, deadline))
+
+    async def stream(self) -> AsyncIterator[MarketEvent]:
+        while True:
+            signal_start, deadline = await self._requests.get()
+            while True:
+                payload, found = await self._fetch(signal_start)
+                if found or "error" in payload or self._now() + timedelta(
+                    seconds=self._retry
+                ) > deadline:
+                    break
+                await asyncio.sleep(self._retry)
+            yield MarketEvent(
+                f"futures-vwap-{signal_start.isoformat()}", self._now(), "NIFTY_FUT", payload
+            )
+
+    async def _fetch(self, signal_start: datetime) -> tuple[dict[str, Any], bool]:
+        now = self._now()
+        session_open = datetime.combine(signal_start.astimezone(IST).date(), dt_time(9, 15),
+                                        tzinfo=IST)
+        payload: dict[str, Any] = {"kind": "futures_vwap", "scrip_code": self._code,
+                                   "signal_start": signal_start.isoformat()}
+        try:
+            data = await self._source.get_historical_candles(
+                [self._code], "5minute",
+                int(session_open.timestamp() * 1000), int(now.timestamp() * 1000),
+            )
+            entry = data.get(self._code) if isinstance(data, dict) else None
+            candles, _ = parse_candles(
+                entry.get("candles") if isinstance(entry, dict) else None, self._code, "5m", now
+            )
+            payload["candles"] = [
+                {"start": c.timestamp.isoformat(), "high": c.high, "low": c.low,
+                 "close": c.close, "volume": c.volume}
+                for c in candles
+            ]
+            return payload, any(c.timestamp == signal_start for c in candles)
+        except (RuntimeError, ValueError) as exc:
+            payload["error"] = str(exc)
+            return payload, False
+
+
 async def run_paper_s01(
     chain_source: ChainSource,
     price_stream_factory: Callable[[list[str]], MarketDataProvider],
@@ -398,10 +460,20 @@ async def run_paper_s01(
         contracts_for_expiry, on_audit, slippage_bps, sweep_filter=sweep_filter
     )
     auxiliary: list[MarketDataProvider] = []
+    futures_note = "off (no historical source)"
     if historical is not None:
         fetcher = OptionVolumeFetcher(historical)
         strategy.request_volume = fetcher.request
         auxiliary.append(fetcher)
+        future = nearest_nifty_future(master, session_date)
+        if future is not None:
+            code = f"NFO_{future['SECURITY_ID'].strip()}"
+            vwap_fetcher = FuturesVWAPFetcher(historical, code)
+            strategy.request_futures_vwap = vwap_fetcher.request
+            auxiliary.append(vwap_fetcher)
+            futures_note = f"report only, {future.get('TRADING_SYMBOL', '').strip() or code}"
+        else:
+            futures_note = "off (no NIFTY future found in the F&O master)"
     restore_position(strategy, store, session_date, option_tokens, printer)
     used = strategy.warm_up(warm_up_candles(store, option_tokens))
     printer(
@@ -416,7 +488,7 @@ async def run_paper_s01(
     volume_note = "" if auxiliary else " (no historical source: entries will be skipped)"
     printer(
         f"FILTERS | option volume confirmation on{volume_note} | liquidity-sweep filter "
-        f"{'on' if sweep_filter else 'off'}"
+        f"{'on' if sweep_filter else 'off'} | futures VWAP {futures_note}"
     )
 
     merged = MergedMarketDataProvider(
