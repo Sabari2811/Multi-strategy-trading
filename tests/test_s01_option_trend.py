@@ -101,3 +101,18 @@ def test_warm_up_primes_the_strike_trend():
     s.warm_up(premium_candles(RISING))
     assert s.readiness()["warm_option_trend"] == 1
     assert SPOT  # spot candles never feed the option trend book
+
+
+def test_ema_only_strike_check_ignores_macd():
+    from nifty_engine.strategies.s01_option_trend import OptionTrendConfig
+
+    book = OptionTrendBook(OptionTrendConfig(require_macd=False))
+    book.track(CE)
+    for c in premium_candles(PULLBACK):  # EMA9 > EMA21 but MACD below signal
+        book.on_candle(c)
+    assert book.check(CE, CONFIRM_START).passed
+    short = OptionTrendBook(OptionTrendConfig(require_macd=False))
+    short.track(CE)
+    for c in premium_candles(RISING[:25]):  # EMA warm, MACD not yet
+        short.on_candle(c)
+    assert short.check(CE, CONFIRM_START).passed and short.warm_instruments == 1

@@ -36,6 +36,8 @@ class OptionTrendConfig:
     macd_slow: int = 26
     macd_signal: int = 9
     timeframe: str = "5m"
+    # User 2026-12-17: "forget the MACD" -> only EMA(9) > EMA(21) is required.
+    require_macd: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,7 +95,8 @@ class OptionTrendBook:
 
     @property
     def warm_instruments(self) -> int:
-        return sum(1 for s in self._series.values() if None not in s.values)
+        needed = 4 if self.config.require_macd else 2
+        return sum(1 for s in self._series.values() if None not in s.values[:needed])
 
     def check(self, instrument: str, confirmation_start: datetime) -> TrendCheck:
         series = self._series.get(instrument)
@@ -102,10 +105,11 @@ class OptionTrendBook:
         fast, slow, macd, signal = series.values
         if series.last_start != confirmation_start:
             return TrendCheck(TrendResult.NO_CANDLE, fast, slow, macd, signal)
-        if fast is None or slow is None or macd is None or signal is None:
+        needs_macd = self.config.require_macd
+        if fast is None or slow is None or (needs_macd and (macd is None or signal is None)):
             return TrendCheck(TrendResult.NOT_WARM, fast, slow, macd, signal)
         if not fast > slow:
             return TrendCheck(TrendResult.EMA_AGAINST, fast, slow, macd, signal)
-        if not macd > signal:
+        if needs_macd and not macd > signal:  # type: ignore[operator]
             return TrendCheck(TrendResult.MACD_AGAINST, fast, slow, macd, signal)
         return TrendCheck(TrendResult.AGREES, fast, slow, macd, signal)

@@ -1,5 +1,7 @@
 # Strategy 01 — VWAP + EMA + MACD
 
+> **2026-12-17: MACD removed by the user.** The spot EMA 9/21 cross now confirms a setup on its own candle's close, and the strike check needs only EMA9 > EMA21. MACD rules below are kept for history and are off in the approved config (`require_macd=False`).
+
 **Status:** Built end to end in paper mode (`python main.py --paper-s01`). In live validation against the done bar below.  
 **Instrument universe:** NIFTY options only.  
 **Execution:** Paper simulator only.
@@ -111,7 +113,7 @@
 
 - Volume (`strategies.s01_volume`): selected option's signal 5m candle volume >= 1.5x the average of its previous 20 completed 5m candles. Volume comes from the INDstocks historical candles only (live LTP candles have none), fetched for the selected contract right after selection. Skip reasons: `VOLUME_LOW`, `VOLUME_UNKNOWN`, `VOLUME_HISTORY_SHORT`, `NO_VOLUME_IN_TIME`.
 - Liquidity sweep (`strategies.s01_sweep`): skip when the spot signal candle took out the previous session's or today's high (LONG) or low (SHORT) and closed back inside. Checked right after confirmation, before the chain. Skip reasons start with `SWEEP_`. Toggle: `S01_SWEEP_FILTER=on|off`. Compare: `python main.py --compare-s01-sweep DATE[:DATE]`.
-- Entry order: EMA cross -> MACD confirm on a later candle -> sweep filter -> ADX/15m EMA21/OI+PCR filter -> contract (delta) -> ATR -> strike EMA/MACD agreement -> volume -> quote -> position guards.
+- Entry order (since 2026-12-17): spot EMA 9/21 cross (confirms on its own candle) -> sweep filter -> ADX/15m EMA21/OI+PCR filter -> contract (delta) -> ATR -> strike EMA9 > EMA21 -> volume -> quote -> position guards.
 
 ## End-of-day summary (2026-12-16)
 - At the first event at or after 15:15 IST, and when the run stops (marked as partial if before 15:15), `--paper-s01` prints one `S01 SESSION SUMMARY` line: setups confirmed, entries, trades closed, wins, losses, win rate, net P&L, then exit reasons and skip reasons by count. It is also saved to `strategy_audit` as `SESSION_SUMMARY`.
@@ -135,3 +137,9 @@ S01 is complete and frozen when all of these hold. Then work moves to S02.
 - At entry, the selected option's completed 5m premium candles must show EMA(9) > EMA(21) and the MACD(12, 26, 9) line > signal. S01 always buys the option (CE for LONG, PE for SHORT), so a rising premium is what agreement means on either leg.
 - Fail closed: no candle for the confirmation interval, or EMA/MACD not warm, skips the entry. Skip reasons: `OPTION_TREND_EMA_AGAINST`, `OPTION_TREND_MACD_AGAINST`, `OPTION_TREND_NOT_WARM`, `OPTION_TREND_NO_CANDLE`, `OPTION_TREND_NOT_TRACKED`. The values are logged with `CONTRACT_SELECTED` and with the skip.
 - Warm-up uses the 7-day 5m backfill of every subscribed leg, so it is ready from the open. Config: `approved_option_trend_config`.
+
+## MACD removed (2026-12-17)
+- After a LONG setup expired because spot MACD never confirmed, the user said "forget the MACD". The approved config now uses `require_macd=False` for both the spot signal and the strike check.
+- Spot: an EMA(9)/EMA(21) cross on a completed 5m candle is the confirmation; entry still uses the first eligible quote after that candle closes. The 3-candle MACD window no longer applies. Setups are ready once EMA(21) is warm (21 candles).
+- Strike: the selected option's 5m chart needs only EMA(9) > EMA(21). Skip reasons: `OPTION_TREND_EMA_AGAINST`, `OPTION_TREND_NOT_WARM`, `OPTION_TREND_NO_CANDLE`.
+- Every other gate is unchanged (sweep, ADX/EMA21/OI+PCR, delta > 0.62, ATR stop, volume, position limits). The MACD code paths remain for replays with `require_macd=True`.

@@ -306,3 +306,39 @@ def test_new_session_cancels_pending_setup():
 def test_config_validation(kwargs):
     with pytest.raises(ValueError):
         S01SignalConfig(**kwargs)
+
+
+# ------------------------------------------------------------- EMA-only (2026-12-17)
+
+def test_ema_only_tracker_confirms_on_the_cross_candle_and_ignores_macd():
+    tracker = S01SetupTracker(3, require_macd=False)
+    up = tracker.step(1, 0, ts(0))
+    assert [e.kind for e in up] == [K.SETUP_STARTED, K.CONFIRMED]
+    assert up[1].direction.value == "LONG" and up[1].candle_start == ts(0)
+    assert tracker.pending is None
+    assert tracker.step(0, 1, ts(1)) == []  # a MACD cross alone does nothing
+    down = tracker.step(-1, 0, ts(2))
+    assert [e.kind for e in down] == [K.SETUP_STARTED, K.CONFIRMED]
+    assert down[1].direction.value == "SHORT"
+
+
+def test_ema_only_engine_is_ready_before_macd_and_confirms_every_cross():
+    ema_only = S01SignalEngine(S01SignalConfig(spot_instrument=SPOT, require_macd=False))
+    closes = random_walk(7, 300)
+    confirmed, starts = [], []
+    for i, close in enumerate(closes):
+        for e in ema_only.on_candle(session_candle(i, close)):
+            (confirmed if e.kind is K.CONFIRMED else starts).append(e.candle_start)
+        if i == 21:  # EMA(21) warm after 21 candles; MACD(12,26,9) needs 34
+            assert ema_only.ready
+    assert confirmed and confirmed == starts  # every EMA cross confirms on its own candle
+
+
+def test_approved_config_drops_macd():
+    from nifty_engine.strategies.s01_config import (
+        approved_option_trend_config,
+        approved_signal_config,
+    )
+
+    assert approved_signal_config().require_macd is False
+    assert approved_option_trend_config().require_macd is False
