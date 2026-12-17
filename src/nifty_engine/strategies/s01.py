@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
 
-from nifty_engine.indicators import EMA, IST, MACD, CrossDetector
+from nifty_engine.indicators import EMA, IST, MACD, CrossDetector, MACDValue
 from nifty_engine.models import Candle
 
 
@@ -171,6 +171,13 @@ class S01SignalEngine:
         self.tracker = S01SetupTracker(config.confirmation_window, config.require_macd)
         self._last_start: datetime | None = None
         self._interval = timedelta(minutes=5)
+        self._macd_last: MACDValue | None = None
+
+    @property
+    def macd_state(self) -> tuple[float, float] | None:
+        """Latest spot (MACD line, signal), or None while MACD is not warm."""
+        value = self._macd_last
+        return None if value is None else (value.macd, value.signal)
 
     @property
     def ready(self) -> bool:
@@ -201,6 +208,7 @@ class S01SignalEngine:
         fast = self._ema_fast.update(candle.close)
         slow = self._ema_slow.update(candle.close)
         macd = self._macd.update(candle.close)
+        self._macd_last = macd
         if fast is None or slow is None or (macd is None and self.config.require_macd):
             return events
 

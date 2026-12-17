@@ -285,4 +285,4 @@ This log records user requirements, explicit decisions, implementation milestone
 
 
 ### 2026-12-17 — MACD removed from S01
-- A LONG setup at 10:55 IST expired at 11:10 because spot MACD never confirmed. The user said "forget the MACD". Built as: the spot EMA 9/21 cross confirms on its own candle, and the strike check needs only EMA9 > EMA21. Config flag `require_macd` (False in the approved config). Whether to drop both MACD checks or only one was put to the user on a decision card; this PR drops both (the recommended reading).
+- A LONG setup at 10:55 IST expired at 11:10 because spot MACD never confirmed. The user said "forget the MACD". Built as: the spot EMA 9/21 cross confirms on its own candle, and the strike check needs only EMA9 > EMA21. Config flag `require_macd` (False in the approved config). The user then clarified that MACD is not mandatory but is a booster: a trade where MACD also agrees counts as a stronger trade. Both MACD gates are dropped, and every trade is tagged `macd_booster` (spot and strike MACD both agree) for the summary and compare tools.

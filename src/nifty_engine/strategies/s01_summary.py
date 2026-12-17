@@ -42,6 +42,30 @@ def format_vwap_split(split: dict[str, Any]) -> str:
     )
 
 
+def macd_booster_split(strategy: S01Strategy, trades: list[PaperTrade]) -> dict[str, Any]:
+    """MACD booster (user 2026-12-17): trades where spot AND strike MACD agreed vs the rest."""
+    by_signal = getattr(strategy, "macd_by_signal", {})
+    by_trade = getattr(strategy, "signal_by_trade", {})
+    split: dict[str, Any] = {"boosted": 0, "boosted_wins": 0, "boosted_pnl_inr": 0.0,
+                             "plain": 0, "plain_wins": 0, "plain_pnl_inr": 0.0}
+    for trade in trades:
+        boosted = bool(by_signal.get(by_trade.get(trade.trade_id), {}).get("booster"))
+        key = "boosted" if boosted else "plain"
+        pnl = trade.net_pnl_inr or 0.0
+        split[key] += 1
+        split[f"{key}_wins"] += int(pnl > 0)
+        split[f"{key}_pnl_inr"] = round(split[f"{key}_pnl_inr"] + pnl, 2)
+    return split
+
+
+def format_macd_split(split: dict[str, Any]) -> str:
+    return (
+        f"  MACD booster: boosted trades {split['boosted']} (won {split['boosted_wins']}, "
+        f"INR {split['boosted_pnl_inr']:.2f}) | others {split['plain']} "
+        f"(won {split['plain_wins']}, INR {split['plain_pnl_inr']:.2f})"
+    )
+
+
 def session_summary(strategy: S01Strategy, day: date) -> dict[str, Any]:
     """Counts and P&L for one IST session; nothing is estimated."""
     records = [r for r in strategy.audit if r.time.astimezone(IST).date() == day]
@@ -66,6 +90,7 @@ def session_summary(strategy: S01Strategy, day: date) -> dict[str, Any]:
         "skips": dict(skips.most_common()),
         "open_position": open_trade.trade_id if open_trade is not None else None,
         "futures_vwap": vwap_split(strategy, trades, day),
+        "macd_booster": macd_booster_split(strategy, trades),
     }
 
 
@@ -83,6 +108,9 @@ def format_summary(summary: dict[str, Any]) -> list[str]:
         lines.append("  exits: " + ", ".join(f"{k} {v}" for k, v in summary["exits"].items()))
     if summary["skips"]:
         lines.append("  skipped entries: " + ", ".join(f"{k} {v}" for k, v in summary["skips"].items()))
+    booster = summary.get("macd_booster")
+    if booster and (booster["boosted"] or booster["plain"]):
+        lines.append(format_macd_split(booster))
     vwap = summary.get("futures_vwap")
     if vwap and (vwap["setups_agree"] or vwap["setups_disagree"] or vwap["setups_no_reading"]):
         lines.append(format_vwap_split(vwap))

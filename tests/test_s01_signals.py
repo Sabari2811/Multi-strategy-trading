@@ -342,3 +342,12 @@ def test_approved_config_drops_macd():
 
     assert approved_signal_config().require_macd is False
     assert approved_option_trend_config().require_macd is False
+
+
+def test_engine_exposes_spot_macd_state_for_the_booster():
+    e = S01SignalEngine(S01SignalConfig(spot_instrument=SPOT, require_macd=False))
+    for i, close in enumerate(random_walk(3, 40)):
+        e.on_candle(session_candle(i, close))
+        if i == 20:
+            assert e.macd_state is None  # MACD(12,26,9) needs 34 candles
+    assert e.macd_state is not None and len(e.macd_state) == 2
