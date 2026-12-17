@@ -43,12 +43,14 @@ from nifty_engine.strategies.s01_config import (
     NIFTY_SPOT_TOKEN,
     approved_contract_config,
     approved_filter_config,
+    approved_option_trend_config,
     approved_position_config,
     approved_signal_config,
     approved_sweep_config,
     approved_volume_config,
 )
 from nifty_engine.strategies.s01_filter import S01EntryFilter
+from nifty_engine.strategies.s01_option_trend import OptionTrendBook
 from nifty_engine.strategies.s01_position import (
     PaperTrade,
     S01PaperPosition,
@@ -242,6 +244,7 @@ def build_s01(
     *,
     volume_rule: bool = True,
     sweep_filter: bool = True,
+    option_trend: bool = True,
 ) -> S01Strategy:
     signal_config = approved_signal_config()
     strategy = S01Strategy(
@@ -259,6 +262,8 @@ def build_s01(
         strategy.sweep_filter = LiquiditySweepFilter(
             signal_config.spot_instrument, approved_sweep_config()
         )
+    if option_trend:
+        strategy.option_trend = OptionTrendBook(approved_option_trend_config())
     return strategy
 
 
@@ -483,12 +488,14 @@ async def run_paper_s01(
     readiness = strategy.readiness()
     printer(
         f"WARM-UP | setups ready {readiness['setups']} | filter ready {readiness['filter']} | "
-        f"warm option ATR {readiness['warm_option_atr']}"
+        f"warm option ATR {readiness['warm_option_atr']} | "
+        f"warm option EMA/MACD {readiness['warm_option_trend']}"
     )
     volume_note = "" if auxiliary else " (no historical source: entries will be skipped)"
     printer(
         f"FILTERS | option volume confirmation on{volume_note} | liquidity-sweep filter "
-        f"{'on' if sweep_filter else 'off'} | futures VWAP {futures_note}"
+        f"{'on' if sweep_filter else 'off'} | strike EMA/MACD agreement on | "
+        f"futures VWAP {futures_note}"
     )
 
     merged = MergedMarketDataProvider(

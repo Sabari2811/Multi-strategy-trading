@@ -10,6 +10,7 @@ from datetime import time, timedelta
 from nifty_engine.strategies.s01 import S01SignalConfig
 from nifty_engine.strategies.s01_contract import S01ContractConfig
 from nifty_engine.strategies.s01_filter import S01FilterConfig
+from nifty_engine.strategies.s01_option_trend import OptionTrendConfig
 from nifty_engine.strategies.s01_position import S01PositionConfig
 from nifty_engine.strategies.s01_sweep import S01SweepConfig
 from nifty_engine.strategies.s01_volume import S01VolumeConfig
@@ -71,3 +72,9 @@ def approved_sweep_config() -> S01SweepConfig:
     """Skip when the spot signal candle took out the previous session's or
     today's high (longs) / low (shorts) and closed back inside it."""
     return S01SweepConfig(check_previous_session=True, check_session=True)
+
+
+def approved_option_trend_config() -> OptionTrendConfig:
+    """User 2026-12-17: at entry the selected strike's own 5m chart must show
+    EMA(9) > EMA(21) and MACD(12, 26, 9) line > signal (state, not a fresh cross)."""
+    return OptionTrendConfig(fast_ema=9, slow_ema=21, macd_fast=12, macd_slow=26, macd_signal=9)

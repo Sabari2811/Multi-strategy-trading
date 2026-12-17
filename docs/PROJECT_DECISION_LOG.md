@@ -278,3 +278,7 @@ This log records user requirements, explicit decisions, implementation milestone
 - Added `--check-futures-vwap` (read-only futures volume, session VWAP and publish-lag check).
 - Added the end-of-day `S01 SESSION SUMMARY` (printed and saved as `SESSION_SUMMARY`), cleaned outdated lines in the S01 doc, and wrote the S01 done bar into the strategy doc.
 - PR #12 merged with user approval. User decided: VWAP source = NIFTY futures volume; strike pick = ITM with delta closest to 0.62 (confirmed); VWAP is report only (logged per setup, never a gate) until the comparisons justify a rule.
+
+
+### 2026-12-17 — Strike chart must agree with the setup
+- User asked whether S01 checks EMA/MACD on the selected strike as well as spot. It did not (spot only; option candles fed only ATR and volume). User chose a state check: at entry the selected option's 5m EMA(9) > EMA(21) and MACD line > signal, otherwise skip and log. Applies to CE (LONG) and PE (SHORT) alike, since S01 buys the option.

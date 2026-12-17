@@ -111,7 +111,7 @@
 
 - Volume (`strategies.s01_volume`): selected option's signal 5m candle volume >= 1.5x the average of its previous 20 completed 5m candles. Volume comes from the INDstocks historical candles only (live LTP candles have none), fetched for the selected contract right after selection. Skip reasons: `VOLUME_LOW`, `VOLUME_UNKNOWN`, `VOLUME_HISTORY_SHORT`, `NO_VOLUME_IN_TIME`.
 - Liquidity sweep (`strategies.s01_sweep`): skip when the spot signal candle took out the previous session's or today's high (LONG) or low (SHORT) and closed back inside. Checked right after confirmation, before the chain. Skip reasons start with `SWEEP_`. Toggle: `S01_SWEEP_FILTER=on|off`. Compare: `python main.py --compare-s01-sweep DATE[:DATE]`.
-- Entry order: EMA cross -> MACD confirm on a later candle -> sweep filter -> ADX/15m EMA21/OI+PCR filter -> contract (delta) -> ATR -> volume -> quote -> position guards.
+- Entry order: EMA cross -> MACD confirm on a later candle -> sweep filter -> ADX/15m EMA21/OI+PCR filter -> contract (delta) -> ATR -> strike EMA/MACD agreement -> volume -> quote -> position guards.
 
 ## End-of-day summary (2026-12-16)
 - At the first event at or after 15:15 IST, and when the run stops (marked as partial if before 15:15), `--paper-s01` prints one `S01 SESSION SUMMARY` line: setups confirmed, entries, trades closed, wins, losses, win rate, net P&L, then exit reasons and skip reasons by count. It is also saved to `strategy_audit` as `SESSION_SUMMARY`.
@@ -129,3 +129,9 @@ S01 is complete and frozen when all of these hold. Then work moves to S02.
 - `python main.py --check-futures-vwap` (read-only) finds the nearest NIFTY index future (FUTIDX) in the F&O master and pulls 7 days of completed 5m candles. For each session it prints the candle count, how many have volume, and the closing session VWAP. During market hours it also waits for the next 5m close and measures how many seconds INDstocks takes to publish that candle. The same lag applies to the option volume check.
 - Futures trade at a premium to spot, so a futures VWAP can only be compared with the futures price. Any VWAP rule needs the user's approval after this check.
 - User decision 2026-12-16: NIFTY futures volume is the VWAP source, and VWAP is **report only**: it never blocks or changes a trade. For every confirmed setup the runner fetches the nearest NIFTY future's 5m candles for the session (retried every 3 s for up to 90 s) and logs `FUTURES_VWAP`: session VWAP up to the signal candle, the future's signal-candle close, ABOVE/BELOW, and whether that agrees with the setup (LONG above, SHORT below). It fails closed to "no reading" on missing volume or a missing signal candle. The session summary and both compare tools split setups and trades by agreement, so a gate can be judged before anyone proposes one.
+
+## Strike chart confirmation (approved 2026-12-17)
+- Spot drives the setup (EMA 9/21 cross, then MACD confirmation). The user asked that the selected ITM strike's own chart agree too, and chose a state check rather than a fresh cross.
+- At entry, the selected option's completed 5m premium candles must show EMA(9) > EMA(21) and the MACD(12, 26, 9) line > signal. S01 always buys the option (CE for LONG, PE for SHORT), so a rising premium is what agreement means on either leg.
+- Fail closed: no candle for the confirmation interval, or EMA/MACD not warm, skips the entry. Skip reasons: `OPTION_TREND_EMA_AGAINST`, `OPTION_TREND_MACD_AGAINST`, `OPTION_TREND_NOT_WARM`, `OPTION_TREND_NO_CANDLE`, `OPTION_TREND_NOT_TRACKED`. The values are logged with `CONTRACT_SELECTED` and with the skip.
+- Warm-up uses the 7-day 5m backfill of every subscribed leg, so it is ready from the open. Config: `approved_option_trend_config`.
