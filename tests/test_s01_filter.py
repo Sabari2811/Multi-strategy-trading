@@ -2,7 +2,7 @@
 
 import itertools
 import random
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -142,8 +142,10 @@ def oi_chain(received, put_add=0.0, call_add=0.0, spot=25_000.0, put=1_000.0, ca
 
 
 def with_baseline(f, candles):
-    day_open = candles[-1].timestamp.replace(hour=3, minute=46)  # 09:16 IST same day
-    f.on_chain(oi_chain(day_open))
+    """Neutral chain snapshots once a minute, 40 to 30 minutes before the close."""
+    closed = closed_after(candles)
+    for minutes in range(40, 29, -1):
+        f.on_chain(oi_chain(closed - timedelta(minutes=minutes)))
     return f
 
 
@@ -228,12 +230,72 @@ def test_missing_baseline_fails_oi_gate():
     assert f.evaluate(Direction.LONG, closed, oi_chain(closed)).reason is R.OI_NO_BASELINE
 
 
-def test_baseline_after_0920_is_not_used():
+def test_less_than_thirty_minutes_of_snapshots_fails_closed():
     f = fed_filter(UP)
-    late_open = UP[-1].timestamp.replace(hour=3, minute=51)  # 09:21 IST
-    f.on_chain(oi_chain(late_open))
     closed = closed_after(UP)
-    assert f.evaluate(Direction.LONG, closed, oi_chain(closed)).reason is R.OI_NO_BASELINE
+    for minutes in range(29, 0, -1):  # 29 minutes of history only (late start)
+        f.on_chain(oi_chain(closed - timedelta(minutes=minutes)))
+    result = f.evaluate(Direction.LONG, closed, oi_chain(closed, put_add=500))
+    assert result.reason is R.OI_NO_BASELINE
+
+
+def test_snapshot_exactly_thirty_minutes_old_is_the_baseline():
+    f = fed_filter(UP)
+    closed = closed_after(UP)
+    f.on_chain(oi_chain(closed - timedelta(minutes=30)))
+    result = f.evaluate(Direction.LONG, closed, oi_chain(closed, put_add=500))
+    assert result.reason is R.PASSED
+    assert (result.put_oi_added, result.call_oi_added) == (11 * 500, 0)
+
+
+def test_oi_change_is_measured_against_thirty_minutes_ago_not_the_open():
+    f = fed_filter(UP)
+    closed = closed_after(UP)
+    f.on_chain(oi_chain(closed - timedelta(minutes=34), put_add=-400))  # older: puts lower
+    f.on_chain(oi_chain(closed - timedelta(minutes=30)))  # newest one >= 30 min old
+    f.on_chain(oi_chain(closed - timedelta(minutes=10), put_add=900))  # too recent
+    result = f.evaluate(Direction.LONG, closed, oi_chain(closed, call_add=100))
+    assert result.reason is R.OI_AGAINST
+    assert (result.put_oi_added, result.call_oi_added) == (0, 11 * 100)
+
+
+def test_baseline_older_than_tolerance_after_a_feed_gap_is_not_used():
+    f = fed_filter(UP)
+    closed = closed_after(UP)
+    f.on_chain(oi_chain(closed - timedelta(minutes=36)))  # 30 + 5 minute tolerance exceeded
+    f.on_chain(oi_chain(closed - timedelta(minutes=5)))
+    result = f.evaluate(Direction.LONG, closed, oi_chain(closed, put_add=500))
+    assert result.reason is R.OI_NO_BASELINE
+
+
+def test_previous_session_oi_is_never_the_baseline():
+    f = fed_filter(UP)
+    closed = closed_after(UP).replace(hour=4, minute=10)  # 09:40 IST
+    f.on_chain(oi_chain(closed - timedelta(minutes=31)))  # 09:09 IST, before the open
+    f.on_chain(oi_chain(closed - timedelta(days=1)))  # yesterday, same clock time
+    early = S01EntryFilter(SPOT, S01FilterConfig())
+    early.on_chain(oi_chain(closed - timedelta(hours=18, minutes=10)))  # yesterday 15:30
+    early.on_chain(oi_chain(closed - timedelta(minutes=5)))
+    assert early._oi_baseline(closed) is None
+    assert f._oi_baseline(closed) is not None  # 09:09 today is the same IST date
+
+
+def test_history_is_pruned_to_the_lookback_window():
+    f = S01EntryFilter(SPOT, S01FilterConfig())
+    start = closed_after(UP) - timedelta(hours=2)
+    for seconds in range(0, 7_200, 2):  # two hours of 2-second polling
+        f.on_chain(oi_chain(start + timedelta(seconds=seconds)))
+    assert len(f._oi_history) <= 35 * 30 + 1
+
+
+def test_out_of_order_snapshot_is_ignored():
+    f = fed_filter(UP)
+    closed = closed_after(UP)
+    f.on_chain(oi_chain(closed - timedelta(minutes=5)))
+    f.on_chain(oi_chain(closed - timedelta(minutes=31)))  # arrives late: ignored
+    assert f.evaluate(Direction.LONG, closed, oi_chain(closed, put_add=500)).reason is (
+        R.OI_NO_BASELINE
+    )
 
 
 def test_window_without_five_strikes_each_side_is_incomplete():
@@ -278,6 +340,8 @@ def test_negative_oi_is_treated_as_missing():
         {"adx_no_trade_below": 25, "adx_trend_from": 20},
         {"oi_strikes_each_side": 0},
         {"weak_trend_reward_to_risk": 3.0, "trend_reward_to_risk": 2.0},
+        {"oi_lookback": timedelta(0)},
+        {"oi_lookback_tolerance": timedelta(minutes=-1)},
     ],
 )
 def test_filter_config_validation(kwargs):
@@ -293,4 +357,5 @@ def test_approved_filter_config_matches_recorded_rules():
     assert (cfg.adx_no_trade_below, cfg.adx_trend_from) == (20.0, 25.0)
     assert (cfg.weak_trend_reward_to_risk, cfg.trend_reward_to_risk) == (2.0, 3.0)
     assert (cfg.oi_strikes_each_side, cfg.long_min_pcr) == (5, 1.0)
-    assert cfg.oi_baseline_by == time(9, 20)
+    assert (cfg.oi_lookback, cfg.oi_lookback_tolerance) == (
+        timedelta(minutes=30), timedelta(minutes=5))

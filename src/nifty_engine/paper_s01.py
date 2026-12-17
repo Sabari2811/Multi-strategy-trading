@@ -182,6 +182,13 @@ def warm_up_candles(store: SQLiteAuditStore, option_tokens: Sequence[str]) -> li
     return candles
 
 
+def seed_oi_history(strategy: S01Strategy, store: SQLiteAuditStore, now: datetime) -> int:
+    """Give the rolling OI lookback the chain snapshots this session already recorded."""
+    cfg = strategy.entry_filter.config
+    start = now - cfg.oi_lookback - cfg.oi_lookback_tolerance
+    return strategy.seed_oi_history(store.iter_market_events(start, now))
+
+
 def apply_retention(
     store: SQLiteAuditStore,
     raw_retention_days: int | None,
@@ -481,6 +488,7 @@ async def run_paper_s01(
             futures_note = "off (no NIFTY future found in the F&O master)"
     restore_position(strategy, store, session_date, option_tokens, printer)
     used = strategy.warm_up(warm_up_candles(store, option_tokens))
+    oi_seeded = seed_oi_history(strategy, store, datetime.now(UTC))
     printer(
         f"S01 PAPER | expiry {expiry} | {len(option_tokens)} option legs subscribed | "
         f"{used} stored candles used for warm-up | started {datetime.now(UTC).isoformat()}"
@@ -489,7 +497,8 @@ async def run_paper_s01(
     printer(
         f"WARM-UP | setups ready {readiness['setups']} | filter ready {readiness['filter']} | "
         f"warm option ATR {readiness['warm_option_atr']} | "
-        f"warm option EMA/MACD {readiness['warm_option_trend']}"
+        f"warm option EMA/MACD {readiness['warm_option_trend']} | "
+        f"stored chain snapshots for 30m OI {oi_seeded}"
     )
     volume_note = "" if auxiliary else " (no historical source: entries will be skipped)"
     printer(

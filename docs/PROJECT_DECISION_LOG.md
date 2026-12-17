@@ -286,3 +286,10 @@ This log records user requirements, explicit decisions, implementation milestone
 
 ### 2026-12-17 — MACD removed from S01
 - A LONG setup at 10:55 IST expired at 11:10 because spot MACD never confirmed. The user said "forget the MACD". Built as: the spot EMA 9/21 cross confirms on its own candle, and the strike check needs only EMA9 > EMA21. Config flag `require_macd` (False in the approved config). The user then clarified that MACD is not mandatory but is a booster: a trade where MACD also agrees counts as a stronger trade. Both MACD gates are dropped, and every trade is tagged `macd_booster` (spot and strike MACD both agree) for the summary and compare tools.
+
+
+### 2026-12-17 — Rolling 30-minute OI baseline
+- On the 2026-12-17 run S01 started late, so the OI baseline (first chain snapshot by 09:20 IST) never existed and two confirmed setups were skipped with `FILTER_OI_NO_BASELINE`. The user asked why S01 needs the 09:20 snapshot when it could compare with OI from the last 30 minutes, and approved the change.
+- Built: the OI change (ATM +/- 5 strikes, put added vs call added) is now measured against the newest chain snapshot of the same IST session received at least 30 minutes earlier (`oi_lookback`). PCR and the LONG/SHORT rules are unchanged.
+- Fail closed: no snapshot 30 minutes old yet, a snapshot older than 35 minutes (`oi_lookback_tolerance`, 5 minutes, a conservative default chosen by Claude so a feed gap cannot pass hours-old OI off as the 30-minute change), or OI from a previous session -> `OI_NO_BASELINE`.
+- Restart: on start the runner feeds back chain snapshots recorded in the last 35 minutes, so a restart only waits for whatever history is missing.

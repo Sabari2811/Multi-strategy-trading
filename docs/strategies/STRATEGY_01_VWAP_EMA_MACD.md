@@ -42,7 +42,7 @@
 - Entry filter (approved 2026-12-10), all three must agree:
   - Regime: ADX(14) on spot 15m. Below 20 no trade; 20 to 25 trade at 1:2; 25 or more trade at 1:3.
   - Direction: LONG needs spot 15m close above a rising EMA(21); SHORT needs close below a falling EMA(21).
-  - OI: within ATM +/- 5 strikes, LONG needs put OI added since the session baseline to exceed call OI added and PCR (OI) >= 1.0; SHORT needs call OI added to exceed put OI added and PCR <= 1.0.
+  - OI: within ATM +/- 5 strikes, LONG needs put OI added over the last 30 minutes to exceed call OI added and PCR (OI) >= 1.0; SHORT needs call OI added to exceed put OI added and PCR <= 1.0. (Since 2026-12-17 the OI change is measured against the chain snapshot from 30 minutes earlier, not a fixed 09:20 baseline.)
 - Approved values live in `nifty_engine.strategies.s01_config`.
 
 ## Implemented conservative handling (setup detection, `nifty_engine.strategies.s01`)
@@ -50,7 +50,7 @@
 - A pending setup is cancelled at a new IST session.
 - A missing 5m interval inside a session cancels a pending setup, and crosses on the candle after the gap are not acted on.
 - Duplicate or older spot candles are rejected.
-- Filter: uses the newest spot 15m candle ending at or before the confirmation close, no more than 15 minutes old. The OI baseline is the first chain snapshot of the session received by 09:20 IST; without it the OI gate fails all day. All 11 strikes need CE and PE OI in both snapshots.
+- Filter: uses the newest spot 15m candle ending at or before the confirmation close, no more than 15 minutes old. The OI baseline is the newest chain snapshot of the same IST session received 30 minutes or more before the snapshot being judged, and no more than 35 minutes before it (30 + 5 minute tolerance, so a feed gap never turns hours-old OI into a "30-minute" change). Until such a snapshot exists (the first 30 minutes after any start, or after a gap) the OI gate fails closed with `OI_NO_BASELINE`. On restart, chain snapshots already recorded in the last 35 minutes are fed back in, so a quick restart does not wait 30 minutes. All 11 strikes need CE and PE OI in both snapshots.
 
 ## Contract selection and unresolved decisions
 - Global intended contract filter for Strategies 01–04 is ITM with Delta > 0.65; S01 uses 0.62 per the user decision above.
