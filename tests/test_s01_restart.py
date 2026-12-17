@@ -177,3 +177,32 @@ def test_session_summary_counts_trades_skips_and_prints_once_after_1515(tmp_path
     asyncio.run(drain())
     assert sum(line.startswith("S01 SESSION SUMMARY 2026-12-03") for line in lines) == 1
     assert len(saved) == 1 and saved[0]["partial"] is False
+
+
+def test_restart_seeds_the_rolling_oi_lookback_from_recorded_chains(tmp_path):
+    from datetime import UTC, datetime
+
+    from nifty_engine.models import MarketEvent
+    from nifty_engine.paper_s01 import build_s01, seed_oi_history
+
+    def chain(i, when):
+        strikes = {
+            str(k): {"ce": {"last_price": 100, "oi": 1_000}, "pe": {"last_price": 100, "oi": 1_000}}
+            for k in range(24_500, 25_550, 50)
+        }
+        return MarketEvent(f"c{i}", when, "NIFTY-CHAIN", {
+            "kind": "option_chain", "expiries": ["2026-12-08"],
+            "data": {"expiry": "2026-12-08", "underlying_ltp": 25_000, "strikes": strikes},
+        })
+
+    store = SQLiteAuditStore(tmp_path / "s.sqlite3")
+    now = datetime(2026, 12, 3, 6, 0, tzinfo=UTC)  # 11:30 IST
+    times = [now - timedelta(minutes=m) for m in (50, 33, 31, 20, 1)]
+    for i, when in enumerate(times):
+        store.record_market_event(chain(i, when))
+    store.record_market_event(MarketEvent("tick", now - timedelta(minutes=2), "NIDX:40000001",
+                                          {"mode": "ltp", "ltp": 25_000}))
+    strategy = build_s01(lambda _d: [], lambda _r: None, 0.0)
+    assert seed_oi_history(strategy, store, now) == 4  # the 50-minute-old one is out of range
+    assert strategy.entry_filter._oi_baseline(now) is not None  # 31 minutes ago
+    store.close()

@@ -44,7 +44,8 @@ def approved_position_config() -> S01PositionConfig:
 
 def approved_filter_config() -> S01FilterConfig:
     """ADX(14) 15m bands 20/25 -> no trade / 1:2 / 1:3; 15m EMA(21) direction;
-    OI change since 09:20 baseline within ATM +/- 5 strikes and PCR 1.0."""
+    OI change over the last 30 minutes (user 2026-12-17, replaced the 09:20
+    baseline) within ATM +/- 5 strikes and PCR 1.0."""
     return S01FilterConfig(
         adx_period=14,
         ema_period=21,
@@ -54,7 +55,8 @@ def approved_filter_config() -> S01FilterConfig:
         trend_reward_to_risk=3.0,
         oi_strikes_each_side=5,
         long_min_pcr=1.0,
-        oi_baseline_by=time(9, 20),
+        oi_lookback=timedelta(minutes=30),
+        oi_lookback_tolerance=timedelta(minutes=5),
     )
 
 

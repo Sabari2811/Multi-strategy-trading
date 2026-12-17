@@ -8,23 +8,30 @@ Approved 2026-12-10. A confirmed setup may trade only when all three agree:
 * Direction: LONG needs the latest spot 15m close above EMA(21) and EMA(21)
   higher than one candle earlier. SHORT needs close below a falling EMA(21).
 * OI: within the ATM strike +/- 5 strikes of one chain snapshot, LONG needs
-  put OI added since the session baseline to exceed call OI added, and
+  put OI added over the last 30 minutes to exceed call OI added, and
   put/call OI ratio >= 1.0. SHORT needs call OI added to exceed put OI added,
-  and the ratio <= 1.0.
+  and the ratio <= 1.0. (Rolling 30-minute lookback approved 2026-12-17; it
+  replaced the fixed 09:20 baseline, which blocked every entry after a late
+  start or a mid-day restart.)
 
 Fail closed (conservative choices, documented for review):
 
 * The 15m candle used is the newest one ending at or before the confirmation
   close, and it must end no earlier than 15 minutes before that close.
-* The OI baseline is the first chain snapshot of the IST session received at
-  or before ``oi_baseline_by`` (09:20 IST). Without it, the OI gate fails
-  for the whole session; a late start never treats mid-day OI as the open.
+* The OI baseline is the newest recorded chain snapshot of the same IST
+  session received at or before ``oi_lookback`` (30 minutes) before the
+  snapshot being judged. It must also be no older than ``oi_lookback +
+  oi_lookback_tolerance`` (5 minutes): after a feed gap, OI from hours ago is
+  never passed off as the 30-minute change. Without such a snapshot (the
+  first 30 minutes after a start, or after a gap) the OI gate fails closed.
+  OI from a previous session is never used.
 * Every strike in the 11-strike window needs CE and PE OI in both the
   baseline and the current snapshot. Missing values fail the gate.
 """
 
+from collections import deque
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 from enum import StrEnum
 from math import isfinite
 
@@ -57,7 +64,8 @@ class S01FilterConfig:
     trend_reward_to_risk: float = 3.0
     oi_strikes_each_side: int = 5
     long_min_pcr: float = 1.0
-    oi_baseline_by: time = time(9, 20)
+    oi_lookback: timedelta = timedelta(minutes=30)
+    oi_lookback_tolerance: timedelta = timedelta(minutes=5)
 
     def __post_init__(self) -> None:
         if not 0 < self.adx_no_trade_below < self.adx_trend_from:
@@ -66,6 +74,8 @@ class S01FilterConfig:
             raise ValueError("oi_strikes_each_side must be at least 1")
         if not 0 < self.weak_trend_reward_to_risk <= self.trend_reward_to_risk:
             raise ValueError("reward-to-risk values must be positive and ordered")
+        if self.oi_lookback <= timedelta(0) or self.oi_lookback_tolerance < timedelta(0):
+            raise ValueError("oi_lookback must be positive and its tolerance non-negative")
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,6 +103,13 @@ class _Regime:
     previous_ema: float | None
 
 
+@dataclass(frozen=True, slots=True)
+class _OISnapshot:
+    received_at: datetime
+    session: date
+    oi: dict[tuple[float, OptionType], float]
+
+
 class S01EntryFilter:
     def __init__(self, spot_instrument: str, config: S01FilterConfig) -> None:
         self.spot_instrument = spot_instrument
@@ -100,7 +117,7 @@ class S01EntryFilter:
         self._adx = ADX(config.adx_period)
         self._ema = EMA(config.ema_period)
         self._history: list[_Regime] = []
-        self._baseline: dict[date, dict[tuple[float, OptionType], float]] = {}
+        self._oi_history: deque[_OISnapshot] = deque()
 
     @property
     def ready(self) -> bool:
@@ -121,17 +138,37 @@ class S01EntryFilter:
         del self._history[:-4]
 
     def on_chain(self, snapshot: ChainSnapshot) -> None:
-        """Keep the session's first early snapshot as the OI baseline."""
-        local = snapshot.received_at.astimezone(IST)
-        if local.time() > self.config.oi_baseline_by or local.date() in self._baseline:
-            return
+        """Record the snapshot's OI for the rolling lookback; drop what is too old."""
         oi = {
             (q.strike, q.option_type): q.oi
             for q in snapshot.quotes
             if q.oi is not None
         }
-        if oi:
-            self._baseline[local.date()] = oi
+        history = self._oi_history
+        if not oi or (history and snapshot.received_at <= history[-1].received_at):
+            return  # empty, duplicate or out-of-order snapshots never become baselines
+        session = snapshot.received_at.astimezone(IST).date()
+        history.append(_OISnapshot(snapshot.received_at, session, oi))
+        keep_from = snapshot.received_at - self._oldest_usable_age
+        while history and (history[0].received_at < keep_from or history[0].session != session):
+            history.popleft()
+
+    @property
+    def _oldest_usable_age(self) -> timedelta:
+        return self.config.oi_lookback + self.config.oi_lookback_tolerance
+
+    def _oi_baseline(self, at: datetime) -> dict[tuple[float, OptionType], float] | None:
+        """Newest same-session snapshot received ``oi_lookback`` or more before ``at``."""
+        latest = at - self.config.oi_lookback
+        earliest = at - self._oldest_usable_age
+        session = at.astimezone(IST).date()
+        for item in reversed(self._oi_history):
+            if item.received_at > latest:
+                continue
+            if item.received_at < earliest or item.session != session:
+                return None
+            return item.oi
+        return None
 
     # ---------------------------------------------------------------- gate
 
@@ -175,7 +212,7 @@ class S01EntryFilter:
         return FilterResult(FilterReason.PASSED, rr, **base, **oi_values)
 
     def _oi_view(self, snapshot: ChainSnapshot) -> tuple[float, float, float] | FilterReason:
-        baseline = self._baseline.get(snapshot.received_at.astimezone(IST).date())
+        baseline = self._oi_baseline(snapshot.received_at)
         if baseline is None:
             return FilterReason.OI_NO_BASELINE
         spot = snapshot.underlying_price

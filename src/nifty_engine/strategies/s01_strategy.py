@@ -21,7 +21,7 @@ Inputs (all read-only, all fail closed when missing or late):
 * ``MarketEvent`` with payload ``{"kind": "quote", "bid": x, "ask": y}`` for
   one option instrument, as an alternative quote source.
 
-Every chain snapshot also feeds the OI baseline. When a setup confirms, the
+Every chain snapshot also feeds the rolling 30-minute OI lookback. When a setup confirms, the
 first chain snapshot after the close runs the approved regime, direction and
 OI filter, which also sets the trade's reward-to-risk (1:2 or 1:3). The chain
 snapshot and the entry quote must both
@@ -36,7 +36,7 @@ option's signal-candle volume after contract selection. Volume comes from
 quote can fill the entry.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from enum import StrEnum
@@ -178,6 +178,26 @@ class S01Strategy(Strategy):
         tracker = getattr(self.signals, "tracker", None)
         if tracker is not None:
             tracker.pending = None
+        return used
+
+    def seed_oi_history(self, events: Iterable[MarketEvent]) -> int:
+        """Feed recorded chain snapshots to the OI lookback after a restart.
+
+        Only OI is taken from them: no setup, selection, quote or exit runs on
+        a stored snapshot. Invalid snapshots are ignored. Returns the count used.
+        """
+        used = 0
+        for event in events:
+            if event.payload.get("kind") != "option_chain":
+                continue
+            nested = event.payload.get("data")
+            body = nested if isinstance(nested, dict) else event.payload
+            try:
+                snapshot = parse_chain(body, event.timestamp)
+            except (TypeError, ValueError):
+                continue
+            self.entry_filter.on_chain(snapshot)
+            used += 1
         return used
 
     def _is_new(self, candle: Candle) -> bool:
