@@ -17,6 +17,8 @@ Rules (S01 spec plus the user's 2026-12-10 decisions):
 * Only the first same-direction MACD cross confirms; the setup is then
   consumed. A MACD cross against the setup direction is ignored.
 * VWAP is not part of the v1 signal (the NIFTY index has no traded volume).
+* ``require_macd=False`` (user decision 2026-12-17, the approved config): an
+  EMA cross confirms on its own candle's close; MACD is ignored.
 
 Fail-closed handling, chosen as the conservative option:
 
@@ -31,7 +33,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
 
-from nifty_engine.indicators import EMA, IST, MACD, CrossDetector
+from nifty_engine.indicators import EMA, IST, MACD, CrossDetector, MACDValue
 from nifty_engine.models import Candle
 
 
@@ -68,6 +70,9 @@ class S01SignalConfig:
     macd_slow: int = 26
     macd_signal: int = 9
     confirmation_window: int = 3
+    # User 2026-12-17: "forget the MACD". When False, an EMA cross confirms the
+    # setup on its own candle's close and MACD plays no part.
+    require_macd: bool = True
 
     def __post_init__(self) -> None:
         if not self.spot_instrument.strip():
@@ -98,10 +103,11 @@ class S01SetupTracker:
     completed candle starting at ``candle_start``.
     """
 
-    def __init__(self, confirmation_window: int = 3) -> None:
+    def __init__(self, confirmation_window: int = 3, require_macd: bool = True) -> None:
         if confirmation_window < 1:
             raise ValueError("confirmation_window must be at least 1")
         self.confirmation_window = confirmation_window
+        self.require_macd = require_macd
         self.pending: _Pending | None = None
 
     def cancel(self, kind: S01EventKind, candle_start: datetime) -> list[S01Event]:
@@ -123,6 +129,10 @@ class S01SetupTracker:
             self.pending = _Pending(_direction(ema_cross), candle_start)
             # A MACD cross on the EMA-cross candle does not confirm.
             events.append(self._event(S01EventKind.SETUP_STARTED, candle_start))
+            if not self.require_macd:
+                # EMA-only mode: the cross candle's close is the confirmation.
+                events.append(self._event(S01EventKind.CONFIRMED, candle_start))
+                self.pending = None
             return events
 
         if self.pending is None:
@@ -158,14 +168,21 @@ class S01SignalEngine:
         self._macd = MACD(config.macd_fast, config.macd_slow, config.macd_signal)
         self._ema_cross = CrossDetector()
         self._macd_cross = CrossDetector()
-        self.tracker = S01SetupTracker(config.confirmation_window)
+        self.tracker = S01SetupTracker(config.confirmation_window, config.require_macd)
         self._last_start: datetime | None = None
         self._interval = timedelta(minutes=5)
+        self._macd_last: MACDValue | None = None
+
+    @property
+    def macd_state(self) -> tuple[float, float] | None:
+        """Latest spot (MACD line, signal), or None while MACD is not warm."""
+        value = self._macd_last
+        return None if value is None else (value.macd, value.signal)
 
     @property
     def ready(self) -> bool:
-        """EMA(21) and MACD(12,26,9) are warm, so setups can be detected."""
-        return self._ema_slow.ready and self._macd.ready
+        """EMA(21) (and MACD(12,26,9) when required) are warm, so setups can be detected."""
+        return self._ema_slow.ready and (self._macd.ready or not self.config.require_macd)
 
     def on_candle(self, candle: Candle) -> list[S01Event]:
         if candle.instrument != self.config.spot_instrument:
@@ -191,11 +208,14 @@ class S01SignalEngine:
         fast = self._ema_fast.update(candle.close)
         slow = self._ema_slow.update(candle.close)
         macd = self._macd.update(candle.close)
-        if fast is None or slow is None or macd is None:
+        self._macd_last = macd
+        if fast is None or slow is None or (macd is None and self.config.require_macd):
             return events
 
         ema_cross = self._ema_cross.update(fast, slow)
-        macd_cross = self._macd_cross.update(macd.macd, macd.signal)
+        macd_cross = 0 if macd is None else self._macd_cross.update(macd.macd, macd.signal)
+        if not self.config.require_macd:
+            macd_cross = 0
         if gap:
             return events
         return events + self.tracker.step(ema_cross, macd_cross, start)

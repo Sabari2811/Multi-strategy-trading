@@ -126,6 +126,9 @@ class S01Strategy(Strategy):
     option_trend: OptionTrendBook | None = None
     futures_vwap_deadline: timedelta = timedelta(seconds=90)
     vwap_by_signal: dict[datetime, dict[str, Any]] = field(default_factory=dict)
+    # User 2026-12-17: MACD is a booster, never a gate. Per setup: whether spot
+    # and the selected strike's MACD agreed with the trade at entry.
+    macd_by_signal: dict[datetime, dict[str, Any]] = field(default_factory=dict)
     signal_by_trade: dict[str, datetime] = field(default_factory=dict)
     _setup_direction: dict[datetime, Direction] = field(default_factory=dict)
     _pending: _PendingEntry | None = None
@@ -206,6 +209,7 @@ class S01Strategy(Strategy):
                 self._log(arrived, event.kind.value, direction=event.direction.value)
                 if event.kind is S01EventKind.CONFIRMED:
                     self._setup_direction[candle.timestamp] = event.direction
+                    self._record_spot_macd(event.direction, candle.timestamp)
                     if self.request_futures_vwap is not None:
                         self.request_futures_vwap(
                             candle.timestamp, arrived + self.futures_vwap_deadline
@@ -236,6 +240,23 @@ class S01Strategy(Strategy):
         elif kind == "futures_vwap":
             self._on_futures_vwap(event)
         return None
+
+    def _record_spot_macd(self, direction: Direction, start: datetime) -> None:
+        state = getattr(self.signals, "macd_state", None)
+        spot = None if state is None else (state[0] > state[1] if direction is Direction.LONG
+                                           else state[0] < state[1])
+        self.macd_by_signal[start] = {"spot_agrees": spot, "strike_agrees": None,
+                                      "booster": False}
+
+    def _record_strike_macd(
+        self, start: datetime, macd: float | None, signal: float | None
+    ) -> None:
+        """S01 buys the option, so a strike MACD above signal agrees for CE and PE alike."""
+        entry = self.macd_by_signal.setdefault(
+            start, {"spot_agrees": None, "strike_agrees": None, "booster": False}
+        )
+        entry["strike_agrees"] = None if macd is None or signal is None else macd > signal
+        entry["booster"] = entry["spot_agrees"] is True and entry["strike_agrees"] is True
 
     def _on_futures_vwap(self, event: MarketEvent) -> None:
         """Report only: log where the future closed against its session VWAP."""
@@ -346,6 +367,7 @@ class S01Strategy(Strategy):
         if self.option_trend is not None:
             trend = self.option_trend.check(instrument.token, pending.confirmation_start)
             trend_detail = trend.detail()
+            self._record_strike_macd(pending.confirmation_start, trend.macd, trend.signal)
             if not trend.passed:
                 self._skip(event.timestamp, trend.result.value, instrument=instrument.token,
                            **trend_detail)
@@ -458,8 +480,11 @@ class S01Strategy(Strategy):
                 if self.on_trade is not None:
                     self.on_trade(result)
                 self.signal_by_trade[result.trade_id] = pending.confirmation_start
+                macd = self.macd_by_signal.get(pending.confirmation_start, {})
                 self._log(
-                    when, "ENTRY_FILLED", trade_id=result.trade_id,
+                    when, "ENTRY_FILLED", macd_spot_agrees=macd.get("spot_agrees"),
+                    macd_strike_agrees=macd.get("strike_agrees"),
+                    macd_booster=macd.get("booster", False), trade_id=result.trade_id,
                     instrument=result.instrument, quantity=result.quantity,
                     price=result.entry_price, stop=result.stop, target=result.target,
                 )

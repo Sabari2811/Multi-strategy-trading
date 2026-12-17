@@ -30,7 +30,12 @@ from nifty_engine.storage import SQLiteAuditStore
 from nifty_engine.strategies.s01_config import NIFTY_SPOT_TOKEN
 from nifty_engine.strategies.s01_position import PaperTrade
 from nifty_engine.strategies.s01_stop import VolatilityStopRule
-from nifty_engine.strategies.s01_summary import format_vwap_split, vwap_split
+from nifty_engine.strategies.s01_summary import (
+    format_macd_split,
+    format_vwap_split,
+    macd_booster_split,
+    vwap_split,
+)
 
 RULES = ("fixed 1.5x", "volatility (proposed)")
 SWEEP_RULES = ("sweep filter off", "sweep filter on")
@@ -45,6 +50,7 @@ class SessionResult:
     rejected_ticks: int
     volume_rule: bool = True
     futures_vwap: dict[str, Any] | None = None
+    macd_booster: dict[str, Any] | None = None
 
     @property
     def net_pnl_inr(self) -> float:
@@ -106,7 +112,8 @@ def replay_session(
     rule = label or (RULES[1] if use_volatility_stop else RULES[0])
     trades = list(strategy.position.closed_trades)
     return SessionResult(
-        rule, trades, skips, events, rejected, has_volume, vwap_split(strategy, trades, day)
+        rule, trades, skips, events, rejected, has_volume, vwap_split(strategy, trades, day),
+        macd_booster_split(strategy, trades),
     )
 
 
@@ -131,6 +138,9 @@ def format_results(
         if r.skips:
             top = ", ".join(f"{k} {v}" for k, v in r.skips.most_common(5))
             lines.append(f"    skipped entries: {top}")
+        b = r.macd_booster
+        if b and (b["boosted"] or b["plain"]):
+            lines.append("  " + format_macd_split(b))
         v = r.futures_vwap
         if v and (v["setups_agree"] or v["setups_disagree"] or v["setups_no_reading"]):
             lines.append("  " + format_vwap_split(v))

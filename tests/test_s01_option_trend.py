@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 
+from nifty_engine.indicators import IST
 from nifty_engine.models import Candle
 from nifty_engine.strategies.replay import replay
 from nifty_engine.strategies.s01_option_trend import OptionTrendBook, TrendResult
@@ -101,3 +102,52 @@ def test_warm_up_primes_the_strike_trend():
     s.warm_up(premium_candles(RISING))
     assert s.readiness()["warm_option_trend"] == 1
     assert SPOT  # spot candles never feed the option trend book
+
+
+def test_ema_only_strike_check_ignores_macd():
+    from nifty_engine.strategies.s01_option_trend import OptionTrendConfig
+
+    book = OptionTrendBook(OptionTrendConfig(require_macd=False))
+    book.track(CE)
+    for c in premium_candles(PULLBACK):  # EMA9 > EMA21 but MACD below signal
+        book.on_candle(c)
+    assert book.check(CE, CONFIRM_START).passed
+    short = OptionTrendBook(OptionTrendConfig(require_macd=False))
+    short.track(CE)
+    for c in premium_candles(RISING[:25]):  # EMA warm, MACD not yet
+        short.on_candle(c)
+    assert short.check(CE, CONFIRM_START).passed and short.warm_instruments == 1
+
+
+# ------------------------------------------------------------- MACD booster (2026-12-17)
+
+def booster_run(strike_closes, spot_macd):
+    from nifty_engine.strategies.s01_option_trend import OptionTrendConfig
+
+    s = make_strategy()
+    s.signals.macd_state = spot_macd  # (macd line, signal) at confirmation
+    s.option_trend = OptionTrendBook(OptionTrendConfig(require_macd=False))
+    replay(s, items_with(strike_closes) + [
+        quote_event(CLOSED + timedelta(minutes=20), 260, 261),  # target hit
+    ])
+    return s
+
+
+def test_booster_when_spot_and_strike_macd_both_agree_and_it_never_blocks():
+    from nifty_engine.strategies.s01_summary import format_summary, session_summary
+
+    boosted = booster_run(RISING, (5.0, 1.0))
+    fill = next(r.detail for r in boosted.audit if r.kind == "ENTRY_FILLED")
+    assert (fill["macd_spot_agrees"], fill["macd_strike_agrees"], fill["macd_booster"]) == (
+        True, True, True)
+    day = CONFIRM_START.astimezone(IST).date()
+    split = session_summary(boosted, day)["macd_booster"]
+    assert split["boosted"] == 1 and split["boosted_wins"] == 1 and split["plain"] == 0
+    assert any("MACD booster: boosted trades 1" in line
+               for line in format_summary(session_summary(boosted, day)))
+
+    against = booster_run(PULLBACK, (1.0, 5.0))  # both MACDs against: still trades
+    fill = next(r.detail for r in against.audit if r.kind == "ENTRY_FILLED")
+    assert (fill["macd_spot_agrees"], fill["macd_strike_agrees"], fill["macd_booster"]) == (
+        False, False, False)
+    assert session_summary(against, day)["macd_booster"]["plain"] == 1

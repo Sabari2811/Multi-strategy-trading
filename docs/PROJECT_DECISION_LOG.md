@@ -282,3 +282,7 @@ This log records user requirements, explicit decisions, implementation milestone
 
 ### 2026-12-17 — Strike chart must agree with the setup
 - User asked whether S01 checks EMA/MACD on the selected strike as well as spot. It did not (spot only; option candles fed only ATR and volume). User chose a state check: at entry the selected option's 5m EMA(9) > EMA(21) and MACD line > signal, otherwise skip and log. Applies to CE (LONG) and PE (SHORT) alike, since S01 buys the option.
+
+
+### 2026-12-17 — MACD removed from S01
+- A LONG setup at 10:55 IST expired at 11:10 because spot MACD never confirmed. The user said "forget the MACD". Built as: the spot EMA 9/21 cross confirms on its own candle, and the strike check needs only EMA9 > EMA21. Config flag `require_macd` (False in the approved config). The user then clarified that MACD is not mandatory but is a booster: a trade where MACD also agrees counts as a stronger trade. Both MACD gates are dropped, and every trade is tagged `macd_booster` (spot and strike MACD both agree) for the summary and compare tools.

@@ -20,7 +20,8 @@ NIFTY_SPOT_TOKEN = "NIDX:40000001"
 
 
 def approved_signal_config() -> S01SignalConfig:
-    return S01SignalConfig(spot_instrument=NIFTY_SPOT_TOKEN)
+    """User 2026-12-17: MACD dropped; the spot EMA 9/21 cross confirms on its own."""
+    return S01SignalConfig(spot_instrument=NIFTY_SPOT_TOKEN, require_macd=False)
 
 
 def approved_contract_config() -> S01ContractConfig:
@@ -76,5 +77,5 @@ def approved_sweep_config() -> S01SweepConfig:
 
 def approved_option_trend_config() -> OptionTrendConfig:
     """User 2026-12-17: at entry the selected strike's own 5m chart must show
-    EMA(9) > EMA(21) and MACD(12, 26, 9) line > signal (state, not a fresh cross)."""
-    return OptionTrendConfig(fast_ema=9, slow_ema=21, macd_fast=12, macd_slow=26, macd_signal=9)
+    EMA(9) > EMA(21) (state, not a fresh cross). MACD dropped the same day."""
+    return OptionTrendConfig(fast_ema=9, slow_ema=21, require_macd=False)
