@@ -58,6 +58,7 @@ from nifty_engine.strategies.s01_contract import (
     select_contract,
 )
 from nifty_engine.strategies.s01_filter import S01EntryFilter
+from nifty_engine.strategies.s01_option_trend import OptionTrendBook
 from nifty_engine.strategies.s01_position import EntryRejection, PaperTrade, S01PaperPosition
 from nifty_engine.strategies.s01_stop import VolatilityStopRule
 from nifty_engine.strategies.s01_sweep import LiquiditySweepFilter
@@ -120,6 +121,9 @@ class S01Strategy(Strategy):
     # User decision 2026-12-16: NIFTY futures VWAP is REPORT ONLY. The runtime
     # fetches it per confirmed setup (signal start, deadline); it never blocks.
     request_futures_vwap: Callable[[datetime, datetime], None] | None = None
+    # Approved 2026-12-17: the selected strike's own 5m EMA9>EMA21 and
+    # MACD>signal must agree at entry (None = check off).
+    option_trend: OptionTrendBook | None = None
     futures_vwap_deadline: timedelta = timedelta(seconds=90)
     vwap_by_signal: dict[datetime, dict[str, Any]] = field(default_factory=dict)
     signal_by_trade: dict[str, datetime] = field(default_factory=dict)
@@ -132,6 +136,8 @@ class S01Strategy(Strategy):
             "setups": getattr(self.signals, "ready", None),
             "filter": getattr(self.entry_filter, "ready", None),
             "warm_option_atr": self.atr_book.warm_instruments,
+            "warm_option_trend": (None if self.option_trend is None
+                                  else self.option_trend.warm_instruments),
             "position": self.position.state.value,
             "trades_closed": len(self.position.closed_trades),
         }
@@ -161,6 +167,9 @@ class S01Strategy(Strategy):
             elif candle.instrument.startswith("NFO:") and candle.timeframe == "5m":
                 self.atr_book.track(candle.instrument)
                 self.atr_book.on_candle(candle)
+                if self.option_trend is not None:
+                    self.option_trend.track(candle.instrument)
+                    self.option_trend.on_candle(candle)
                 if self.volume_book is not None:
                     self.volume_book.on_candle(candle)
         tracker = getattr(self.signals, "tracker", None)
@@ -206,6 +215,9 @@ class S01Strategy(Strategy):
         if candle.instrument.startswith("NFO:"):
             self.atr_book.track(candle.instrument)
             self.atr_book.on_candle(candle)
+            if self.option_trend is not None:
+                self.option_trend.track(candle.instrument)
+                self.option_trend.on_candle(candle)
             if self.volume_book is not None:
                 self.volume_book.on_candle(candle)
             if self.exit_source is ExitSource.CANDLES:
@@ -330,6 +342,14 @@ class S01Strategy(Strategy):
             reason = "ATR_UNAVAILABLE" if isinstance(exc, ATRUnavailable) else "NO_INSTRUMENT"
             self._skip(event.timestamp, reason, error=str(exc))
             return
+        trend_detail: dict[str, Any] = {}
+        if self.option_trend is not None:
+            trend = self.option_trend.check(instrument.token, pending.confirmation_start)
+            trend_detail = trend.detail()
+            if not trend.passed:
+                self._skip(event.timestamp, trend.result.value, instrument=instrument.token,
+                           **trend_detail)
+                return
         stop_detail: dict[str, Any] = {}
         if self.stop_rule is not None:
             stop = self.stop_rule.choose()
@@ -352,7 +372,7 @@ class S01Strategy(Strategy):
             event.timestamp, "CONTRACT_SELECTED",
             instrument=instrument.token, strike=choice.strike,
             option_type=choice.option_type.value, delta=choice.delta,
-            expiry=choice.expiry.isoformat(), atr=atr, **stop_detail,
+            expiry=choice.expiry.isoformat(), atr=atr, **stop_detail, **trend_detail,
         )
         self._check_volume(pending, event.timestamp)
 
