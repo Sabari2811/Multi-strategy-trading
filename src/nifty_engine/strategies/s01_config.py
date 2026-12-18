@@ -31,7 +31,7 @@ def approved_contract_config() -> S01ContractConfig:
 def approved_position_config() -> S01PositionConfig:
     return S01PositionConfig(
         lots_per_trade=2,
-        max_trades_per_day=3,
+        max_trades_per_day=None,  # user 2026-12-18: no daily trade limit
         atr_stop_multiplier=1.5,
         reward_to_risk=3.0,
         forced_exit_time=time(15, 10),
