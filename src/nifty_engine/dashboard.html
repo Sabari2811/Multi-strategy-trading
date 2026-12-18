@@ -118,7 +118,7 @@ function renderKpis(s) {
   $("kpis").innerHTML =
     kpi("Net P&L (closed)", signed(k.net_pnl_inr), "after ₹20/order fees", cls(k.net_pnl_inr)) +
     kpi("Open P&L", o ? signed(o.unrealized_pnl_inr) : "–", o ? "marked at last tick, before fees" : "no open position", o ? cls(o.unrealized_pnl_inr) : "") +
-    kpi("Trades closed", `${k.trades_closed} <span class="muted" style="font-size:14px">/ 3 max</span>`, `${k.wins} won · ${k.losses} lost`) +
+    kpi("Trades closed", `${k.trades_closed}`, `${k.wins} won · ${k.losses} lost`) +
     kpi("Win rate", k.win_rate_pct == null ? "–" : k.win_rate_pct + "%", k.trades_closed ? "of closed trades" : "no closed trades yet") +
     kpi("Setups confirmed", k.setups_confirmed, `${k.entries} entered · ${k.skips_total} skipped`);
 }

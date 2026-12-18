@@ -70,7 +70,7 @@ class EntryRejection(StrEnum):
 @dataclass(frozen=True, slots=True)
 class S01PositionConfig:
     lots_per_trade: int
-    max_trades_per_day: int
+    max_trades_per_day: int | None  # None = no daily trade limit
     atr_stop_multiplier: float
     reward_to_risk: float
     forced_exit_time: time
@@ -80,7 +80,9 @@ class S01PositionConfig:
     max_loss_per_trade_inr: float
 
     def __post_init__(self) -> None:
-        if self.lots_per_trade < 1 or self.max_trades_per_day < 1:
+        if self.lots_per_trade < 1 or (
+            self.max_trades_per_day is not None and self.max_trades_per_day < 1
+        ):
             raise ValueError("lots_per_trade and max_trades_per_day must be at least 1")
         for name in ("atr_stop_multiplier", "reward_to_risk"):
             value = getattr(self, name)
@@ -297,7 +299,8 @@ class S01PaperPosition:
         ):
             return EntryRejection.COOLDOWN
         day = quote.timestamp.astimezone(IST).date()
-        if self._trades_today.get(day, 0) >= self.config.max_trades_per_day:
+        limit = self.config.max_trades_per_day
+        if limit is not None and self._trades_today.get(day, 0) >= limit:
             return EntryRejection.DAILY_LIMIT
         if not isfinite(atr) or atr <= 0:
             return EntryRejection.INVALID_ATR

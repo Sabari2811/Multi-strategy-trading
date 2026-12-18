@@ -95,6 +95,15 @@ def test_stop_at_or_below_zero_is_rejected_and_not_counted():
     assert len(pos.closed_trades) == 3
 
 
+def test_no_daily_limit_when_max_trades_per_day_is_none():
+    pos = position(max_trades_per_day=None)
+    for i in range(5):
+        trade = enter(pos, q=quote(60 * (i + 1)))
+        assert trade.trade_id
+        pos.on_exit_price(trade.entry_time + timedelta(seconds=1), 180.0)
+    assert len(pos.closed_trades) == 5
+
+
 def test_entry_at_or_after_forced_exit_time_is_rejected():
     late = datetime(2026, 12, 3, 9, 40, tzinfo=UTC)  # 15:10 IST
     assert enter(position(), closed=late, q=quote(0, base=late)) is (
@@ -339,7 +348,7 @@ def test_approved_config_matches_recorded_user_decisions():
     )
 
     cfg = approved_position_config()
-    assert (cfg.lots_per_trade, cfg.max_trades_per_day) == (2, 3)
+    assert (cfg.lots_per_trade, cfg.max_trades_per_day) == (2, None)
     assert (cfg.atr_stop_multiplier, cfg.reward_to_risk) == (1.5, 3.0)
     assert (cfg.earliest_entry_time, cfg.forced_exit_time) == (time(9, 30), time(15, 10))
     assert cfg.cooldown == timedelta(minutes=5)
