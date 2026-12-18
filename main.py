@@ -17,6 +17,7 @@ from nifty_engine.indstocks_ws import (
     IndstocksWebSocketError,
     websocket_instrument_token,
 )
+from nifty_engine.market_data import MarketDataProvider
 
 
 def make_provider() -> IndstocksMarketDataProvider:
@@ -225,7 +226,21 @@ async def run_paper_s01_live(max_events: int | None) -> int:
         provider = make_provider()
         token = os.getenv("INDSTOCKS_ACCESS_TOKEN", "")
 
-        def price_stream(tokens: list[str]) -> IndstocksPriceWebSocket:
+        feed = os.getenv("PRICE_FEED", "websocket").strip().lower()
+        if feed not in ("websocket", "poll"):
+            raise ValueError("PRICE_FEED must be websocket or poll")
+        if feed == "poll":
+            print("Price feed: REST LTP polling (WebSocket fallback); event time is local receive time")
+
+        def price_stream(tokens: list[str]) -> MarketDataProvider:
+            if feed == "poll":
+                from nifty_engine.indstocks_poll import IndstocksPricePoller
+
+                return IndstocksPricePoller(
+                    provider.get_ltp_quotes,
+                    tokens,
+                    interval_seconds=float(os.getenv("INDSTOCKS_PRICE_POLL_SECONDS", "2")),
+                )
             return IndstocksPriceWebSocket(
                 token,
                 tokens,

@@ -235,6 +235,25 @@ class IndstocksMarketDataProvider(MarketDataProvider):
             raise IndstocksError("INDstocks returned no upcoming NIFTY expiries")
         return [str(item) for item in expiries]
 
+    async def get_ltp_quotes(self, scrip_codes: list[str]) -> dict[str, float]:
+        """Read last traded prices via GET /market/quotes/ltp (max 1000 codes per call).
+
+        Codes use the REST form SEGMENT_TOKEN (e.g. NIDX_40000001). Codes the
+        provider could not quote are left out of the result rather than guessed.
+        """
+        if not scrip_codes or len(scrip_codes) > 1000:
+            raise ValueError("request between 1 and 1000 scrip codes")
+        body = await self._get_json("/market/quotes/ltp", {"scrip-codes": ",".join(scrip_codes)})
+        data = body.get("data")
+        if not isinstance(data, dict):
+            raise IndstocksError("INDstocks LTP quote response has no data object")
+        prices: dict[str, float] = {}
+        for code, quote in data.items():
+            price = quote.get("live_price") if isinstance(quote, dict) else None
+            if isinstance(price, (int, float)) and not isinstance(price, bool) and price > 0:
+                prices[str(code)] = float(price)
+        return prices
+
     async def get_next_expiry(self) -> str:
         return (await self.get_expiries())[0]
 
